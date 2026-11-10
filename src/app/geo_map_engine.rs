@@ -38,6 +38,8 @@ pub(crate) const MAX_IN_FLIGHT: usize = 6;
 const CACHE_LIMIT: usize = 384;
 /// Coarser tiles drawn under a view still loading.
 const MAX_FALLBACK: usize = 24;
+/// Neighbouring tiles precached once the view is complete.
+const MAX_PREFETCH: usize = 32;
 
 /// What a layer shows: one provider in one drawing CRS.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -53,6 +55,8 @@ pub(crate) struct DecodedTile {
     height: u32,
     rgba: Vec<u8>,
     mesh: Vec<MeshVertex>,
+    /// Served by the disk cache (no download).
+    from_cache: bool,
 }
 
 /// Why a tile is not drawn.
@@ -61,6 +65,8 @@ pub(crate) enum TileError {
     /// The service has no data at this level here (it answered with its
     /// "map data not yet available" placeholder).
     NoData,
+    /// Offline mode and nothing usable stored.
+    Offline,
     /// Network, HTTP or decoding failure.
     Failed(String),
 }
@@ -77,6 +83,8 @@ pub(crate) struct TileResult {
 enum Slot {
     Ready { model: ImageModel, used: u64 },
     Failed,
+    /// Not available offline; asked again once back online.
+    Unavailable,
 }
 
 struct Layer {
@@ -87,6 +95,8 @@ struct Layer {
     tiles: FxHashMap<TileId, Slot>,
     in_flight: FxHashSet<TileId>,
     wanted: Vec<TileId>,
+    /// One tile ring around the view, requested once the view is complete.
+    prefetch: Vec<TileId>,
     /// View in grid units, for fallback tiles.
     grid_view: Option<Extent>,
     /// Drawing units per grid unit, for the mesh tolerance.
@@ -100,11 +110,24 @@ struct Layer {
     /// Finest level with data, learnt from placeholder answers: views finer
     /// than this magnify the tiles of this level instead.
     level_cap: Option<u32>,
+    /// Session counters for GEOCACHE.
+    disk_hits: u64,
+    downloads: u64,
 }
 
 #[derive(Default)]
 pub(crate) struct MapEngine {
     layers: FxHashMap<u64, Layer>,
+    pub(crate) settings: CacheSettings,
+}
+
+impl MapEngine {
+    /// Tiles served from disk and downloaded this session, all drawings.
+    pub(crate) fn session_counters(&self) -> (u64, u64) {
+        self.layers
+            .values()
+            .fold((0, 0), |(h, d), l| (h + l.disk_hits, d + l.downloads))
+    }
 }
 
 impl MapEngine {
@@ -140,8 +163,147 @@ fn decode_tile(
         height,
         rgba: image.into_raw(),
         mesh: mesh.vertices,
+        from_cache: false,
     })
 }
+
+/// Cache settings (user configuration, `geo_cache.json`).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CacheSettings {
+    /// Disk budget of the tile cache.
+    pub max_bytes: u64,
+    /// Offline mode: no network; stored tiles only (within each service's
+    /// terms, see `ocs_geo::cache`).
+    pub offline: bool,
+}
+
+const SETTINGS_FILE: &str = "geo_cache.json";
+
+impl Default for CacheSettings {
+    fn default() -> Self {
+        let fallback = Self {
+            max_bytes: ocs_geo::cache::DEFAULT_MAX_BYTES,
+            offline: false,
+        };
+        // Tests run in parallel in one process: they never read settings
+        // another test saved.
+        #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+        if let Some(path) = crate::config::config_dir().map(|d| d.join(SETTINGS_FILE)) {
+            if let Ok(json) = std::fs::read_to_string(path) {
+                return serde_json::from_str(&json).unwrap_or(fallback);
+            }
+        }
+        fallback
+    }
+}
+
+impl CacheSettings {
+    pub(crate) fn save(&self) -> Result<(), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = crate::config::config_dir()
+                .map(|d| d.join(SETTINGS_FILE))
+                .ok_or_else(|| "no configuration directory".to_string())?;
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+            std::fs::write(path, json).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+/// Everything a worker thread needs to produce one tile.
+#[cfg(not(target_arch = "wasm32"))]
+struct TileJob {
+    /// Cache key of the provider (`id|service URL`).
+    provider_key: String,
+    url: String,
+    tile: TileId,
+    offline: bool,
+    offline_allowed: bool,
+    max_bytes: u64,
+    grid: TileGrid,
+    to_drawing: Transformer,
+    tolerance: f64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Disk cache first, then the network, as `ocs_geo::cache::decide` says.
+/// A fresh download is stored for as long as its `Cache-Control` allows.
+#[cfg(not(target_arch = "wasm32"))]
+fn run_tile_job(job: TileJob) -> Result<DecodedTile, TileError> {
+    use ocs_geo::cache::{decide, lifetime, Decision, EntryMeta, DEFAULT_TTL_SECS};
+    let store = crate::io::tile_cache::TileStore::global();
+    let now = now_secs();
+    let cached = store.and_then(|s| s.get(&job.provider_key, job.tile));
+    let decode = |bytes: Vec<u8>, from_cache: bool| {
+        decode_tile(bytes, &job.grid, job.tile, &job.to_drawing, job.tolerance).map(|mut d| {
+            d.from_cache = from_cache;
+            d
+        })
+    };
+    match decide(now, cached.as_ref().map(|c| c.meta), job.offline, job.offline_allowed) {
+        Decision::UseCached => decode(cached.map(|c| c.bytes).unwrap_or_default(), true),
+        Decision::Unavailable => Err(TileError::Offline),
+        Decision::Fetch { stale_fallback } => {
+            match crate::io::map_tiles::fetch_blocking_with_cache_control(&job.url) {
+                Ok((body, cache_control)) => {
+                    let format = validate_tile(&body).ok();
+                    let decoded = decode(body.clone(), false);
+                    // Placeholders and broken tiles are not stored.
+                    if let (Ok(_), Some(store), Some(ttl), Some(format)) =
+                        (&decoded, store, lifetime(cache_control.as_deref(), DEFAULT_TTL_SECS), format)
+                    {
+                        let format = format!("{format:?}").to_ascii_lowercase();
+                        let meta = EntryMeta {
+                            fetched_at: now,
+                            expires_at: now + ttl,
+                        };
+                        store.put(&job.provider_key, job.tile, &format, &body, meta, job.max_bytes);
+                    }
+                    decoded
+                }
+                Err(e) => match cached {
+                    Some(c) if stale_fallback => decode(c.bytes, true),
+                    _ => Err(TileError::Failed(e)),
+                },
+            }
+        }
+    }
+}
+
+/// The cache key of a provider: its id and service URL, so a custom
+/// provider pointed at another server never shows the old server's tiles.
+pub(crate) fn provider_cache_key(provider: &ocs_geo::providers::Provider) -> String {
+    format!("{}|{}", provider.config.id, provider.config.url.trim())
+}
+
+/// The tiles one tile around the view, for precaching while idle.
+fn prefetch_ring(grid: &TileGrid, level: u32, view: &Extent, wanted: &[TileId]) -> Vec<TileId> {
+    let Some((w, h)) = grid.tile_span(level) else {
+        return Vec::new();
+    };
+    let grown = Extent::new(view.xmin - w, view.ymin - h, view.xmax + w, view.ymax + h);
+    let Some(range) = grid.tiles_covering(level, &grown) else {
+        return Vec::new();
+    };
+    let wanted: FxHashSet<TileId> = wanted.iter().copied().collect();
+    range
+        .iter()
+        .filter(|t| !wanted.contains(t))
+        .take(MAX_PREFETCH)
+        .collect()
+}
+
 
 /// Splits an f64 coordinate into the double-single pair the shaders use.
 fn split(v: f64) -> (f32, f32) {
@@ -196,6 +358,17 @@ impl OpenCADStudio {
     /// Whether the map engine needs its tick (the active drawing shows a map).
     pub(in crate::app) fn geo_map_wants_tick(&self) -> bool {
         self.map_setting(self.active_tab).1
+    }
+
+    /// Drops every drawing's map layer (memory cache included); the next
+    /// tick plans and loads the maps again.
+    pub(in crate::app) fn reset_map_layers(&mut self) {
+        self.geo.map.engine.layers.clear();
+        for tab in &mut self.tabs {
+            if !tab.scene.map_tiles.is_empty() {
+                tab.scene.map_tiles = Arc::default();
+            }
+        }
     }
 
     /// Removes the background map of tab `i` from the view.
@@ -260,6 +433,7 @@ impl OpenCADStudio {
                     tiles: FxHashMap::default(),
                     in_flight: FxHashSet::default(),
                     wanted: Vec::new(),
+                    prefetch: Vec::new(),
                     grid_view: None,
                     drawing_per_grid: 1.0,
                     last_view: None,
@@ -268,13 +442,20 @@ impl OpenCADStudio {
                     failures: 0,
                     failure_reported: false,
                     level_cap: None,
+                    disk_hits: 0,
+                    downloads: 0,
                 },
             );
         }
 
         // Plan the tiles of the view the renderer last drew.
         let view = self.tabs[i].scene.map_view.get();
+        let offline = self.geo.map.engine.settings.offline;
         let layer = self.geo.map.engine.layers.get_mut(&tab_id).expect("layer just ensured");
+        // Back online: what offline mode could not show is asked again.
+        if !offline {
+            layer.tiles.retain(|_, s| !matches!(s, Slot::Unavailable));
+        }
         if let Some(view) = view.filter(|v| layer.last_view != Some(*v)) {
             layer.last_view = Some(view);
             let [xmin, ymin, xmax, ymax] = view.extent;
@@ -292,11 +473,13 @@ impl OpenCADStudio {
             match plan_view(&grid, &layer.to_grid, &extent, view.pixels, MAX_TILES) {
                 Ok(Some(plan)) => {
                     layer.drawing_per_grid = (extent.width() / plan.grid_extent.width().max(1e-12)).clamp(1e-9, 1e9);
+                    layer.prefetch = prefetch_ring(&grid, plan.level, &plan.grid_extent, &plan.tiles);
                     layer.wanted = plan.tiles;
                     layer.grid_view = Some(plan.grid_extent);
                 }
                 _ => {
                     layer.wanted.clear();
+                    layer.prefetch.clear();
                     layer.grid_view = None;
                 }
             }
@@ -315,13 +498,19 @@ impl OpenCADStudio {
             return Task::none();
         };
         let free = MAX_IN_FLIGHT.saturating_sub(layer.in_flight.len());
-        let todo: Vec<TileId> = layer
-            .wanted
-            .iter()
-            .filter(|t| !layer.tiles.contains_key(t) && !layer.in_flight.contains(t))
-            .take(free)
-            .copied()
-            .collect();
+        let pending = |t: &&TileId| !layer.tiles.contains_key(t) && !layer.in_flight.contains(t);
+        let mut todo: Vec<TileId> = layer.wanted.iter().filter(pending).take(free).copied().collect();
+        // The view is complete: precache the ring around it.
+        let view_done = layer.wanted.iter().all(|t| layer.tiles.contains_key(t));
+        if todo.is_empty() && view_done {
+            todo = layer.prefetch.iter().filter(pending).take(free).copied().collect();
+        }
+        let offline = self.geo.map.engine.settings.offline;
+        let max_bytes = self.geo.map.engine.settings.max_bytes;
+        let offline_allowed = ocs_geo::cache::offline_use_allowed(
+            provider.info().and_then(|info| info.export_tiles_allowed),
+        );
+        let provider_key = provider_cache_key(provider);
         let mut tasks = Vec::new();
         let mut started = Vec::new();
         for tile in todo {
@@ -334,19 +523,47 @@ impl OpenCADStudio {
             let grid = layer.grid.clone();
             let to_drawing = layer.to_drawing.clone();
             let key = layer.key.clone();
-            tasks.push(Task::perform(
-                crate::io::map_tiles::fetch_then(url, move |bytes| {
-                    Ok(decode_tile(bytes, &grid, tile, &to_drawing, tolerance))
-                }),
-                move |fetched| {
-                    Message::GeoMapTile(Box::new(TileResult {
-                        tab_id,
-                        layer: key.clone(),
-                        tile,
-                        result: fetched.map_err(TileError::Failed).and_then(|decoded| decoded),
-                    }))
-                },
-            ));
+            let message = move |result| {
+                Message::GeoMapTile(Box::new(TileResult {
+                    tab_id,
+                    layer: key.clone(),
+                    tile,
+                    result,
+                }))
+            };
+            // Desktop: disk cache, then network, on a worker thread.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let job = TileJob {
+                    provider_key: provider_key.clone(),
+                    url,
+                    tile,
+                    offline,
+                    offline_allowed,
+                    max_bytes,
+                    grid,
+                    to_drawing,
+                    tolerance,
+                };
+                tasks.push(Task::perform(crate::io::map_tiles::run_job(move || run_tile_job(job)), move |r| {
+                    message(r.unwrap_or_else(|| Err(TileError::Failed("the tile worker stopped".into()))))
+                }));
+            }
+            // Web: memory cache only.
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (&provider_key, offline_allowed, max_bytes);
+                if offline {
+                    tasks.push(Task::done(message(Err(TileError::Offline))));
+                } else {
+                    tasks.push(Task::perform(
+                        crate::io::map_tiles::fetch_then(url, move |bytes| {
+                            Ok(decode_tile(bytes, &grid, tile, &to_drawing, tolerance))
+                        }),
+                        move |fetched| message(fetched.map_err(TileError::Failed).and_then(|d| d)),
+                    ));
+                }
+            }
             started.push(tile);
         }
         if let Some(layer) = self.geo.map.engine.layers.get_mut(&tab_id) {
@@ -370,6 +587,11 @@ impl OpenCADStudio {
         layer.clock += 1;
         match r.result {
             Ok(decoded) => {
+                if decoded.from_cache {
+                    layer.disk_hits += 1;
+                } else {
+                    layer.downloads += 1;
+                }
                 let model = tile_model(&layer.key, r.tile, decoded);
                 layer.tiles.insert(r.tile, Slot::Ready { model, used: layer.clock });
             }
@@ -382,6 +604,9 @@ impl OpenCADStudio {
                     layer.level_cap = Some(cap);
                     layer.last_view = None;
                 }
+            }
+            Err(TileError::Offline) => {
+                layer.tiles.insert(r.tile, Slot::Unavailable);
             }
             Err(TileError::Failed(e)) => {
                 log::warn!("map tile {}/{}/{}: {e}", r.tile.level, r.tile.row, r.tile.col);
@@ -573,6 +798,7 @@ mod tests {
             height: 256,
             rgba: vec![128; 256 * 256 * 4],
             mesh: mesh.vertices,
+            from_cache: false,
         }
     }
 
@@ -712,6 +938,46 @@ mod tests {
         let _ = app.on_geo_map_tick();
         let capped = app.geo.map.engine.wanted(tab_id(&app))[0];
         assert_eq!(capped.level, fine.level - 1, "plans one level coarser");
+    }
+
+    #[test]
+    fn a_complete_view_precaches_the_ring_around_it() {
+        let mut app = boca_scenario();
+        let _ = app.on_geo_map_tick();
+        let wanted = app.geo.map.engine.wanted(tab_id(&app)).to_vec();
+        for t in &wanted {
+            deliver(&mut app, *t);
+        }
+        let layer = &app.geo.map.engine.layers[&tab_id(&app)];
+        assert!(!layer.prefetch.is_empty());
+        assert!(layer.in_flight.iter().all(|t| layer.prefetch.contains(t) && !wanted.contains(t)));
+        assert_eq!(layer.in_flight.len(), MAX_IN_FLIGHT.min(layer.prefetch.len()));
+        // Precached tiles are not drawn: the picture is the view's tiles.
+        assert_eq!(app.tabs[app.active_tab].scene.map_tiles.len(), wanted.len());
+    }
+
+    #[test]
+    fn offline_tiles_are_asked_again_once_back_online() {
+        let mut app = boca_scenario();
+        app.geo.map.engine.settings.offline = true;
+        let _ = app.on_geo_map_tick();
+        let t = app.geo.map.engine.wanted(tab_id(&app))[0];
+        let r = TileResult {
+            tab_id: tab_id(&app),
+            layer: app.geo.map.engine.layers[&tab_id(&app)].key.clone(),
+            tile: t,
+            result: Err(TileError::Offline),
+        };
+        let _ = app.on_geo_map_tile(r);
+        assert!(!app.command_line.history_plain_text().contains("could not be loaded"), "offline is not an error");
+        assert!(!app.geo.map.engine.layers[&tab_id(&app)].in_flight.contains(&t));
+        assert!(matches!(app.geo.map.engine.layers[&tab_id(&app)].tiles.get(&t), Some(Slot::Unavailable)));
+        app.geo.map.engine.settings.offline = false;
+        let _ = app.on_geo_map_tick();
+        let layer = &app.geo.map.engine.layers[&tab_id(&app)];
+        // Pending again (requested as soon as a request slot is free).
+        assert!(!layer.tiles.contains_key(&t), "retried online");
+        assert!(layer.wanted.contains(&t));
     }
 
     #[test]

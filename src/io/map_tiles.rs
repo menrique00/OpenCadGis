@@ -40,6 +40,14 @@ pub(crate) async fn fetch_then<T: Send + 'static>(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn fetch_blocking(url: &str) -> Result<Vec<u8>, String> {
+    fetch_blocking_with_cache_control(url).map(|(body, _)| body)
+}
+
+/// Blocking GET returning the body and the response's `Cache-Control`
+/// header (the tile cache's lifetime source). Native only; call it from a
+/// worker thread ([`run_job`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn fetch_blocking_with_cache_control(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
     let agent = crate::network::agent(TIMEOUT);
     let mut resp = agent
         .get(url)
@@ -50,11 +58,29 @@ fn fetch_blocking(url: &str) -> Result<Vec<u8>, String> {
             ureq::Error::Timeout(_) => "the request timed out".to_string(),
             other => other.to_string(),
         })?;
-    resp.body_mut()
+    let cache_control = resp
+        .headers()
+        .get("cache-control")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let body = resp
+        .body_mut()
         .with_config()
         .limit(MAX_BYTES)
         .read_to_vec()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok((body, cache_control))
+}
+
+/// Runs `job` on its own thread and awaits its result (native), so disk
+/// and network work never block the UI thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn run_job<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(job());
+    });
+    rx.await.ok()
 }
 
 #[cfg(target_arch = "wasm32")]

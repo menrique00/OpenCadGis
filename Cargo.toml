@@ -129,6 +129,10 @@ i18n-embed = { version = "0.16", features = ["desktop-requester"] }
 rayon = "1"
 open = "5"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "win-system-proxy"] }
+# Disk cache of map tiles (io::tile_cache). Desktop only; SQLite is
+# compiled from source (`bundled`) so no system library is needed. The web
+# build keeps tiles in memory.
+rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ocs_plugin_api = { path = "crates/ocs_plugin_api" }

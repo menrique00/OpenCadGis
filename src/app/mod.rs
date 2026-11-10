@@ -88,6 +88,8 @@ mod geo_crs;
 mod geo_map;
 /// Map engine: tiles of the active view, reprojected into the drawing CRS.
 mod geo_map_engine;
+/// GEOCACHE: map tile cache administration.
+mod geo_cache;
 #[cfg(test)]
 mod qselect_tests;
 mod quick_calc;

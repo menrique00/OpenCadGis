@@ -95,6 +95,38 @@ impl MapState {
         self.providers.iter_mut().find(|p| p.config.id.eq_ignore_ascii_case(id))
     }
 
+    /// Stores a service description for offline starts (desktop).
+    fn remember_service(&self, id: &str, body: &[u8]) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (Some(store), Some(p)) = (crate::io::tile_cache::TileStore::global(), self.provider(id)) {
+            store.put_service(&super::geo_map_engine::provider_cache_key(p), body);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (id, body);
+    }
+
+    /// Applies the stored description of provider `id`; `false` when none.
+    fn apply_remembered_service(&mut self, id: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(store) = crate::io::tile_cache::TileStore::global() else {
+                return false;
+            };
+            let Some(key) = self.provider(id).map(super::geo_map_engine::provider_cache_key) else {
+                return false;
+            };
+            let Some(body) = store.get_service(&key) else {
+                return false;
+            };
+            self.provider_mut(id).is_some_and(|p| p.apply_metadata(&body).is_ok())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = id;
+            false
+        }
+    }
+
     fn save_custom(&self) -> Result<(), String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -284,6 +316,16 @@ impl OpenCADStudio {
             self.geo.map.status.insert(id.to_string(), ConnStatus::Connected);
             return Task::none();
         };
+        // Offline mode: never touch the network; use the stored description.
+        if self.geo.map.engine.settings.offline {
+            let status = if self.geo.map.apply_remembered_service(id) {
+                ConnStatus::Connected
+            } else {
+                ConnStatus::Failed(crate::tr!("geo-map", "offline-no-description"))
+            };
+            self.geo.map.status.insert(id.to_string(), status);
+            return Task::none();
+        }
         self.geo.map.status.insert(id.to_string(), ConnStatus::Connecting);
         let id = id.to_string();
         Task::perform(crate::io::map_tiles::fetch(url), move |r| {
@@ -296,17 +338,22 @@ impl OpenCADStudio {
         let mut task = Task::none();
         // Results of background requests land even with the dialog closed.
         if let GeoMapMsg::Connected(id, result) = &m {
-            {
-                let status = match result {
-                    Ok(body) => match self.geo.map.provider_mut(id).map(|p| p.apply_metadata(body).map(|_| ())) {
-                        Some(Ok(())) => ConnStatus::Connected,
-                        Some(Err(e)) => ConnStatus::Failed(e.to_string()),
-                        None => return Task::none(),
-                    },
-                    Err(e) => ConnStatus::Failed(e.clone()),
-                };
-                self.geo.map.status.insert(id.clone(), status);
-            }
+            let status = match result {
+                Ok(body) => match self.geo.map.provider_mut(id).map(|p| p.apply_metadata(body).map(|_| ())) {
+                    Some(Ok(())) => {
+                        self.geo.map.remember_service(id, body);
+                        ConnStatus::Connected
+                    }
+                    Some(Err(e)) => ConnStatus::Failed(e.to_string()),
+                    None => return Task::none(),
+                },
+                // No connection: the description read last time, if any.
+                Err(e) => match self.geo.map.apply_remembered_service(id) {
+                    true => ConnStatus::Connected,
+                    false => ConnStatus::Failed(e.clone()),
+                },
+            };
+            self.geo.map.status.insert(id.clone(), status);
         }
         let Some(mut state) = self.geo.map.dialog.take() else {
             return task;

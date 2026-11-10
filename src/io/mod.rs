@@ -15,6 +15,8 @@ pub mod font_repo;
 pub(crate) mod fs_access;
 pub mod georef;
 pub(crate) mod map_tiles;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod tile_cache;
 pub mod iges_import;
 pub mod iges_surfaces;
 pub mod line_read;

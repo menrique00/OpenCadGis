@@ -3,6 +3,8 @@
 //! A headless crate (no UI, no GPU, no drawing model) holding the pure
 //! geospatial logic the application builds on:
 //!
+//! * [`cache`] — tile cache policy: lifetimes, cache-or-network decisions,
+//!   offline use within the services' terms, eviction.
 //! * [`crs`] — coordinate reference system catalogue, custom CRS, projection
 //!   parameters, coordinate transformations and automatic UTM zone detection.
 //! * [`tiles`] — tile grids: levels, resolutions, tile addressing and the
@@ -32,6 +34,7 @@
 //! drawing's native CRS; transformations are applied on demand (display,
 //! readouts) or by explicit user operations implemented in the host.
 
+pub mod cache;
 pub mod crs;
 mod error;
 pub mod map;
