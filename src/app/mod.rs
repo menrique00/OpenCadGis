@@ -82,6 +82,8 @@ pub mod plugin_host;
 mod presspull_ops;
 mod properties;
 mod purge_dialog;
+/// Coordinate System Manager (GEOCRS) and the drawing CRS per tab.
+mod geo_crs;
 #[cfg(test)]
 mod qselect_tests;
 mod quick_calc;
@@ -901,6 +903,8 @@ pub(super) struct OpenCADStudio {
     purge_dialog: Option<crate::ui::window::purge::State>,
     /// The Purge dialog's choice, for the PURGE it runs.
     purge_only: Option<purge_dialog::PurgeOnly>,
+    /// Geospatial state: CRS catalogue, drawing CRS per tab, GEOCRS dialog.
+    geo: geo_crs::GeoState,
     /// Select Similar settings being edited.
     select_similar_settings: Option<u16>,
     block_save_as: Option<crate::ui::window::block_save_as::State>,
@@ -3330,6 +3334,8 @@ pub enum ModalKind {
     BlockEditPicker,
     Rename,
     Purge,
+    /// Coordinate System Manager (GEOCRS).
+    GeoCrs,
     DrawingProperties,
     SelectSimilarSettings,
     BlockSaveAs,
@@ -4117,6 +4123,7 @@ pub enum Message {
     BlockEditPickerApply,
     Rename(crate::ui::window::rename::RenameMsg),
     Purge(crate::ui::window::purge::PurgeMsg),
+    GeoCrs(crate::ui::window::geo_crs::GeoCrsMsg),
     DwgProps(crate::ui::window::drawing_properties::DwgPropsMsg),
     /// Select Similar settings: flip one SELECTSIMILARMODE bit.
     SelectSimilarSettingsToggle(u16),
@@ -6281,6 +6288,7 @@ impl OpenCADStudio {
             drawing_properties: None,
             purge_dialog: None,
             purge_only: None,
+            geo: Default::default(),
             select_similar_settings: None,
             block_save_as: None,
             block_visibility: None,

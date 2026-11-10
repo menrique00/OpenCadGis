@@ -3386,10 +3386,7 @@ bg={bg_ms:.1}ms n={view_count}"
                             constraint_status: tab
                                 .active_block_edit_session()
                                 .map(|_| tab.scene.block_constraint_status_mode),
-                            geo_system: tab
-                                .scene
-                                .geo_data()
-                                .map(crate::entities::object_data::geo_system_label),
+                            geo_system: self.geo_status_label(i),
                         },
                         crate::ui::statusbar::StatusBarModes {
                             ortho_mode: self.ortho_mode,

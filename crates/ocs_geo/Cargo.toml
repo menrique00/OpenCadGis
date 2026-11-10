@@ -1,0 +1,20 @@
+[package]
+name = "ocs_geo"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Geospatial engine for Open CAD Studio: coordinate reference systems, UTM zones and coordinate transformations."
+publish = false
+
+# Headless "Layer C" engine crate (see docs/plugin-architecture.md): std only,
+# no iced / wgpu / document, so it builds for native and wasm32 alike and its
+# tests run without compiling the whole application.
+
+[dependencies]
+# Pure-Rust PROJ.4 port (MIT OR Apache-2.0). Default features are empty; the
+# EPSG catalogue comes from our own embedded JSON (src/crs/catalog.json) rather
+# than the multi-thousand-entry `crs-definitions` feature, to keep the web
+# bundle small.
+proj4rs = { version = "0.3", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

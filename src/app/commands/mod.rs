@@ -848,6 +848,9 @@ impl OpenCADStudio {
         if let Some(t) = self.dispatch_styleprops(cmd, i) {
             return Some(t);
         }
+        if let Some(t) = self.dispatch_geo(cmd, i) {
+            return Some(t);
+        }
         if let Some(t) = self.dispatch_display(cmd, i) {
             return Some(t);
         }

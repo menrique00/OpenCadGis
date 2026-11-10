@@ -313,6 +313,7 @@ impl OpenCADStudio {
             Some(BlockEditPicker) => self.block_edit_picker = None,
             Some(Rename) => self.rename_dialog = None,
             Some(Purge) => self.purge_dialog = None,
+            Some(GeoCrs) => self.geo.dialog = None,
             Some(DrawingProperties) => self.drawing_properties = None,
             Some(SelectSimilarSettings) => self.select_similar_settings = None,
             Some(BlockSaveAs) => self.block_save_as = None,
@@ -2942,6 +2943,7 @@ impl OpenCADStudio {
                 let i = self.active_tab;
                 self.push_undo_snapshot(i, "CLEAR");
                 self.tabs[i].scene.reset_to_new_drawing();
+                crate::app::geo_crs::forget_tab(self.tabs[i].id);
                 self.tabs[i].properties = PropertiesPanel::empty();
                 let doc_layers = self.tabs[i].scene.document.layers.clone();
                 let vp_info = self.tabs[i].scene.viewport_list();
@@ -13748,6 +13750,7 @@ impl OpenCADStudio {
             Message::BlockEditPickerApply => self.apply_bedit_dialog(),
             Message::Rename(msg) => self.on_rename_dialog(msg),
             Message::Purge(msg) => self.on_purge_dialog(msg),
+            Message::GeoCrs(msg) => self.on_geo_crs(msg),
             Message::DwgProps(msg) => self.on_drawing_properties(msg),
             Message::SelectSimilarSettingsToggle(bit) => {
                 if let Some(mode) = self.select_similar_settings.as_mut() {

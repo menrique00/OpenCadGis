@@ -131,7 +131,7 @@ pub fn geo_system_label(geo: &document::objects::GeoData) -> (String, String) {
 /// The name a coordinate system definition gives itself: the `id` of a
 /// MapGuide XML `...CoordinateSystem` element, else the first quoted name of
 /// a WKT (`PROJCS["name"`, `GEOGCS["name"`).
-fn coordinate_system_name(definition: &str) -> Option<String> {
+pub(crate) fn coordinate_system_name(definition: &str) -> Option<String> {
     let text = definition.trim();
     if text.is_empty() {
         return None;

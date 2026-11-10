@@ -1,0 +1,31 @@
+//! Geospatial engine for Open CAD Studio.
+//!
+//! A headless crate (no UI, no GPU, no drawing model) holding the pure
+//! geospatial logic the application builds on:
+//!
+//! * [`crs`] — coordinate reference system catalogue, custom CRS, projection
+//!   parameters, coordinate transformations and automatic UTM zone detection.
+//!
+//! # Coordinate conventions
+//!
+//! Every public API in this crate uses one explicit axis order, whatever the
+//! EPSG registry says about the authority axis order of a CRS:
+//!
+//! * **Geographic** CRS: `(longitude, latitude)` in **decimal degrees**
+//!   (x = longitude/east, y = latitude/north).
+//! * **Projected** CRS: `(X, Y)` = `(easting, northing)` in the CRS's linear
+//!   unit (metres for every CRS of the built-in catalogue).
+//!
+//! Radians never cross the public API; the conversion to the radians that
+//! `proj4rs` works in happens inside [`crs::Transformer`].
+//!
+//! # Design rule
+//!
+//! Nothing in this crate mutates drawing data. CAD entities stay in the
+//! drawing's native CRS; transformations are applied on demand (display,
+//! readouts) or by explicit user operations implemented in the host.
+
+pub mod crs;
+mod error;
+
+pub use error::GeoError;

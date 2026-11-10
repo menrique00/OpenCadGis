@@ -42,6 +42,7 @@ impl OpenCADStudio {
             Some(K::LayerStateManager) => crate::tr!("modal", "layer-state-manager"),
             Some(K::LayerTranslator) => crate::t!("Layer Translator").into_owned(),
             Some(K::DrawingUnits) => crate::t!("Drawing Units").into_owned(),
+            Some(K::GeoCrs) => crate::tr!("geo-crs", "title"),
             Some(K::RibbonCustomize) => crate::tr!("ribbon-customize", "window-title"),
             Some(K::BlockDefinition) => crate::t!("Block Definition").into_owned(),
             Some(K::PdfAttach) => match self.pdf_attach.as_ref().map(|s| s.kind) {
@@ -494,6 +495,12 @@ impl OpenCADStudio {
                 let state = self.drawing_properties.as_ref()?;
                 sized_flow(ex, 560, 440, |flow| {
                     crate::ui::window::drawing_properties::view(state, flow)
+                })
+            }
+            super::super::ModalKind::GeoCrs => {
+                let state = self.geo.dialog.as_ref()?;
+                sized_flow(ex, 860, 660, |flow| {
+                    crate::ui::window::geo_crs::view(state, flow)
                 })
             }
             super::super::ModalKind::Purge => {
