@@ -12,7 +12,7 @@
 //! (Phase 3); this module only keeps the per-drawing choice and lets the
 //! user check a service.
 
-use super::geo_crs::{assigned, CrsSource};
+use super::geo_crs::CrsSource;
 use super::{Message, ModalKind, OpenCADStudio};
 use crate::ui::window::geo_map::{GeoMapMsg, KindChoice, Note, ProviderRow, State};
 use iced::Task;
@@ -176,17 +176,19 @@ impl OpenCADStudio {
     pub(in crate::app) fn map_setting(&self, i: usize) -> (Option<String>, bool) {
         self.tabs
             .get(i)
-            .and_then(|t| assigned(t.id))
-            .map(|t| (t.map_provider, t.map_on))
+            .map(|_| {
+                let p = self.geo_project(i);
+                (p.map_provider, p.map_on)
+            })
             .unwrap_or((None, false))
     }
 
     fn set_map(&mut self, i: usize, provider: Option<String>, on: bool) {
-        self.update_tab_crs(i, |t| {
+        self.update_geo_project(i, "GEOMAP", |p| {
             if provider.is_some() {
-                t.map_provider = provider;
+                p.map_provider = provider;
             }
-            t.map_on = on && t.map_provider.is_some();
+            p.map_on = on && p.map_provider.is_some();
         });
     }
 
@@ -501,9 +503,9 @@ impl OpenCADStudio {
                     if self.geo.map.providers.len() != before {
                         self.geo.map.status.remove(&id);
                         if self.map_setting(i).0.as_deref() == Some(id.as_str()) {
-                            self.update_tab_crs(i, |t| {
-                                t.map_provider = None;
-                                t.map_on = false;
+                            self.update_geo_project(i, "GEOMAP", |p| {
+                                p.map_provider = None;
+                                p.map_on = false;
                             });
                         }
                         state.selected = self.geo.map.providers.first().map(|p| p.config.id.clone());

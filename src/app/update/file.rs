@@ -2575,6 +2575,8 @@ impl OpenCADStudio {
         // boundary announces `DocumentOpened` to native plugins exactly once
         // for this load (API v9).
         self.tabs[i].note_document_loaded();
+        // A drawing format without the geospatial record: its auxiliary file.
+        self.load_geo_sidecar(i);
         // The tab list just changed (and the active tab with it): remember
         // it for the next boot's restore flow (web session memory).
         #[cfg(target_arch = "wasm32")]
@@ -4057,6 +4059,8 @@ impl OpenCADStudio {
                     }
                 }
                 tasks.push(self.push_recent(outcome.path.clone()));
+                // Formats without the geospatial record get its auxiliary file.
+                self.save_geo_sidecar(i, &outcome.path);
                 self.refresh_native_edit_guard_after_save(
                     i,
                     &outcome.path,

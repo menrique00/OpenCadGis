@@ -90,6 +90,10 @@ mod geo_map;
 mod geo_map_engine;
 /// GEOCACHE: map tile cache administration.
 mod geo_cache;
+/// The drawing's geospatial configuration (XRECORD OCS_GEOSPATIAL).
+mod geo_project;
+/// GEOREF / GEOINFO: georeferencing tools that move the drawing.
+mod geo_georef;
 #[cfg(test)]
 mod qselect_tests;
 mod quick_calc;

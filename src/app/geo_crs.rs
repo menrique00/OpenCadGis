@@ -11,15 +11,14 @@
 //! object.
 //!
 //! Assigning a CRS here is **metadata only**: no entity coordinate changes.
-//! The assignment lasts for the session; writing it into the drawing's
-//! GEODATA is the job of the geospatial project (Phase 5).
+//! It is stored in the drawing (`app::geo_project`, XRECORD
+//! OCS_GEOSPATIAL), undoable, and saved with the file.
 
 use super::{Message, ModalKind, OpenCADStudio};
 use crate::ui::window::geo_crs::{GeoCrsMsg, Note, ResultRow, State};
 use iced::Task;
 use ocs_geo::crs::{utm_zone, CrsCatalog, CrsDef, Transformer};
-use rustc_hash::FxHashMap;
-use std::sync::{Mutex, OnceLock};
+use super::geo_project::{self, GeoProject};
 
 inventory::submit!(crate::command::CommandRegistration {
     names: &["GEOCRS"]
@@ -30,23 +29,11 @@ const MAX_RESULTS: usize = 200;
 /// The user's custom CRS, under the config directory.
 const CUSTOM_FILE: &str = "geo_custom_crs.json";
 
-/// What the user assigned to one drawing tab this session.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct TabCrs {
-    /// `Some(None)`: explicitly cleared (ignore GEODATA); `None`: untouched.
-    drawing: Option<Option<String>>,
-    display: Option<String>,
-    /// Background map provider id (`app::geo_map`).
-    pub(super) map_provider: Option<String>,
-    /// Background map shown.
-    pub(super) map_on: bool,
-}
-
 /// Where the drawing's CRS comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CrsSource {
-    /// Assigned in this session.
-    Session,
+    /// Stored in the drawing (XRECORD OCS_GEOSPATIAL).
+    Drawing,
     /// Read from the drawing's GEODATA object.
     Geodata,
     /// GEODATA names a system the catalogue does not know.
@@ -60,27 +47,6 @@ pub(crate) struct GeoState {
     pub(crate) dialog: Option<State>,
     /// Map providers and the GEOMAP dialog.
     pub(super) map: super::geo_map::MapState,
-}
-
-/// The CRS assigned per drawing, keyed by tab id. A session store like the
-/// other per-tab memories (`attdef::session`, `text::forget_place_of`): the
-/// tab forgets it when a whole document replaces its drawing.
-fn per_tab() -> std::sync::MutexGuard<'static, FxHashMap<u64, TabCrs>> {
-    static STORE: OnceLock<Mutex<FxHashMap<u64, TabCrs>>> = OnceLock::new();
-    STORE
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-}
-
-/// A new document replaced tab `tab_id`'s drawing (open, new, clear): what
-/// was assigned to the old drawing does not apply to it.
-pub(in crate::app) fn forget_tab(tab_id: u64) {
-    per_tab().remove(&tab_id);
-}
-
-pub(super) fn assigned(tab_id: u64) -> Option<TabCrs> {
-    per_tab().get(&tab_id).cloned()
 }
 
 impl Default for GeoState {
@@ -145,49 +111,120 @@ impl OpenCADStudio {
             .or_else(|| crate::entities::object_data::coordinate_system_name(&geo.coordinate_system_wkt))
     }
 
-    /// The drawing CRS of tab `i` and where it comes from.
-    pub(in crate::app) fn drawing_crs(&self, i: usize) -> (Option<CrsDef>, CrsSource) {
-        let Some(tab_id) = self.tabs.get(i).map(|t| t.id) else {
-            return (None, CrsSource::None);
+    /// The geospatial configuration stored in drawing `i`.
+    pub(super) fn geo_project(&self, i: usize) -> GeoProject {
+        self.tabs
+            .get(i)
+            .map(|t| geo_project::read(&t.scene.document))
+            .unwrap_or_default()
+    }
+
+    /// Changes drawing `i`'s geospatial configuration as one undoable edit
+    /// (metadata only: no entity changes). The reference point and the
+    /// geographic extent are brought up to date with it.
+    pub(super) fn update_geo_project(&mut self, i: usize, label: &'static str, f: impl FnOnce(&mut GeoProject)) {
+        if self.tabs.get(i).is_none() {
+            return;
+        }
+        let before = self.geo_project(i);
+        let mut p = before.clone();
+        f(&mut p);
+        self.refresh_geo_reference(i, &mut p);
+        if p == before {
+            return;
+        }
+        self.push_undo_snapshot(i, label);
+        geo_project::write(&mut self.tabs[i].scene.document, &p);
+        self.tabs[i].dirty = true;
+    }
+
+    /// Longitude / latitude of the drawing's centre and extent, from its
+    /// model-space extents (or the view centre) in the native CRS.
+    pub(super) fn refresh_geo_reference(&self, i: usize, p: &mut GeoProject) {
+        p.reference = None;
+        p.extent = None;
+        let Some(native) = p
+            .native_crs
+            .as_deref()
+            .and_then(|id| self.geo.catalog.get(id))
+            .or_else(|| p.stored_native_def())
+        else {
+            return;
         };
-        match assigned(tab_id).and_then(|t| t.drawing) {
-            Some(Some(id)) => {
-                let def = self.geo.catalog.get(&id);
-                (def, CrsSource::Session)
+        let Some(wgs84) = self.geo.catalog.by_epsg(4326) else {
+            return;
+        };
+        let Ok(to_ll) = Transformer::new(&native, &wgs84) else {
+            return;
+        };
+        let scene = &self.tabs[i].scene;
+        let (min, max) = match scene.model_space_extents() {
+            Some((a, b)) => ((a.x as f64, a.y as f64), (b.x as f64, b.y as f64)),
+            None => {
+                let c = scene.camera.borrow().target;
+                ((c.x, c.y), (c.x, c.y))
             }
-            Some(None) => (None, CrsSource::None),
-            None => match self.geodata_crs_name(i) {
-                Some(name) => match self.geo.catalog.get(&name) {
-                    Some(def) => (Some(def), CrsSource::Geodata),
-                    None => (None, CrsSource::UnknownGeodata(name)),
-                },
-                None => (None, CrsSource::None),
+        };
+        let corners = [min, (max.0, min.1), max, (min.0, max.1)];
+        let ll: Vec<(f64, f64)> = corners.iter().filter_map(|c| to_ll.transform(c.0, c.1).ok()).collect();
+        if ll.len() == 4 {
+            let fold = |f: fn(f64, f64) -> f64, k: usize, init: f64| {
+                ll.iter().map(|p| if k == 0 { p.0 } else { p.1 }).fold(init, f)
+            };
+            p.extent = Some([
+                fold(f64::min, 0, f64::INFINITY),
+                fold(f64::min, 1, f64::INFINITY),
+                fold(f64::max, 0, f64::NEG_INFINITY),
+                fold(f64::max, 1, f64::NEG_INFINITY),
+            ]);
+        }
+        let centre = ((min.0 + max.0) / 2.0, (min.1 + max.1) / 2.0);
+        p.reference = to_ll.transform(centre.0, centre.1).ok();
+    }
+
+    /// The drawing CRS of tab `i` and where it comes from: the drawing's own
+    /// record first, then a GEODATA object (AutoCAD / Civil 3D drawings).
+    pub(in crate::app) fn drawing_crs(&self, i: usize) -> (Option<CrsDef>, CrsSource) {
+        if self.tabs.get(i).is_none() {
+            return (None, CrsSource::None);
+        }
+        let p = self.geo_project(i);
+        if let Some(id) = &p.native_crs {
+            let def = self.geo.catalog.get(id).or_else(|| p.stored_native_def());
+            return (def, CrsSource::Drawing);
+        }
+        if p.crs_removed {
+            return (None, CrsSource::None);
+        }
+        match self.geodata_crs_name(i) {
+            Some(name) => match self.geo.catalog.get(&name) {
+                Some(def) => (Some(def), CrsSource::Geodata),
+                None => (None, CrsSource::UnknownGeodata(name)),
             },
+            None => (None, CrsSource::None),
         }
     }
 
     /// The display CRS of tab `i` (`None` = same as the drawing).
     pub(in crate::app) fn display_crs(&self, i: usize) -> Option<CrsDef> {
-        let tab_id = self.tabs.get(i)?.id;
-        let id = assigned(tab_id)?.display?;
+        let id = self.geo_project(i).display_crs?;
         self.geo.catalog.get(&id)
     }
 
-    /// Updates tab `i`'s entry. (A closed tab leaves its few bytes behind
-    /// for the session; tab ids are never reused, so they cannot leak into
-    /// another drawing.)
-    pub(super) fn update_tab_crs(&self, i: usize, f: impl FnOnce(&mut TabCrs)) {
-        if let Some(tab_id) = self.tabs.get(i).map(|t| t.id) {
-            f(per_tab().entry(tab_id).or_default());
-        }
-    }
-
-    fn set_drawing_crs(&mut self, i: usize, id: Option<String>) {
-        self.update_tab_crs(i, |entry| entry.drawing = Some(id));
+    /// Assigns (or removes, `None`) the drawing CRS: metadata only.
+    pub(super) fn set_drawing_crs(&mut self, i: usize, id: Option<String>) {
+        let def = id.as_deref().and_then(|x| self.geo.catalog.get(x));
+        self.update_geo_project(i, "GEOCRS", |p| {
+            p.native_crs = def.as_ref().map(|d| d.id.clone());
+            p.native_name = def.as_ref().map(|d| d.name.clone());
+            // A custom CRS travels with the drawing.
+            p.native_proj = def.as_ref().filter(|d| d.is_custom()).map(|d| d.proj.clone());
+            p.crs_removed = def.is_none();
+        });
     }
 
     fn set_display_crs(&mut self, i: usize, id: Option<String>) {
-        self.update_tab_crs(i, |entry| entry.display = id);
+        self.update_geo_project(i, "GEOCRS", |p| p.display_crs = id);
     }
 
     /// Status-bar label `(name, tooltip)` of the drawing CRS, if any.
@@ -381,7 +418,7 @@ impl OpenCADStudio {
             .map(crs_label)
             .unwrap_or_else(|| crate::tr!("geo-crs", "not-assigned"));
         state.drawing_source = match &source {
-            CrsSource::Session => crate::tr!("geo-crs", "source-session"),
+            CrsSource::Drawing => crate::tr!("geo-crs", "source-session"),
             CrsSource::Geodata => crate::tr!("geo-crs", "source-geodata"),
             CrsSource::UnknownGeodata(name) => {
                 crate::tr!("geo-crs", "source-unknown-geodata", name = name.clone())
@@ -512,7 +549,7 @@ mod tests {
         let mut app = fresh();
         let _ = app.dispatch_command("GEOCRS EPSG:32614");
         assert_eq!(drawing_id(&app).as_deref(), Some("EPSG:32614"));
-        assert_eq!(app.drawing_crs(app.active_tab).1, CrsSource::Session);
+        assert_eq!(app.drawing_crs(app.active_tab).1, CrsSource::Drawing);
         let (label, tooltip) = app.geo_status_label(app.active_tab).unwrap();
         assert_eq!(label, "EPSG:32614");
         assert!(tooltip.contains("UTM zone 14N"));
@@ -534,24 +571,27 @@ mod tests {
     }
 
     #[test]
-    fn assigning_a_crs_does_not_touch_the_document() {
+    fn assigning_a_crs_is_metadata_only_saved_and_undoable() {
         let mut app = fresh();
-        let snapshot = |app: &OpenCADStudio| {
-            let tab = &app.tabs[app.active_tab];
-            (
-                tab.edit_revision,
-                tab.dirty,
-                tab.scene.document.entities().count(),
-                tab.scene.document.objects.len(),
-            )
-        };
-        let before = snapshot(&app);
+        let i = app.active_tab;
+        let entities = |app: &OpenCADStudio| app.tabs[i].scene.document.entities().count();
+        let before = entities(&app);
         let _ = app.dispatch_command("GEOCRS 32614");
         let _ = app.dispatch_command("GEOCRS");
         let _ = app.on_geo_crs(M::Select("EPSG:3857".into()));
         let _ = app.on_geo_crs(M::SetDisplay);
-        let _ = app.dispatch_command("GEOCRS NONE");
-        assert_eq!(snapshot(&app), before, "a CRS assignment is metadata only");
+        assert_eq!(entities(&app), before, "no entity is touched");
+        assert!(app.tabs[i].dirty, "the drawing has unsaved metadata");
+        let p = geo_project::read(&app.tabs[i].scene.document);
+        assert_eq!(p.native_crs.as_deref(), Some("EPSG:32614"));
+        assert_eq!(p.display_crs.as_deref(), Some("EPSG:3857"));
+        assert!(p.reference.is_some(), "reference point recorded");
+        // Undo brings the previous state back, one step at a time.
+        let _ = app.update(Message::CloseModal);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.display_crs(i), None);
+        let _ = app.update(Message::Undo);
+        assert_eq!(drawing_id(&app), None);
     }
 
     #[test]

@@ -930,8 +930,6 @@ impl DocumentTab {
         // gone, and its coordinates are not the new document's.
         crate::modules::draw::draw::attdef::session().forget_place_of(self.id);
         crate::modules::annotate::text::forget_place_of(self.id);
-        // Nor is the coordinate system assigned to the old drawing.
-        super::geo_crs::forget_tab(self.id);
         self.document_opened_pending = true;
     }
 

@@ -174,19 +174,14 @@ ventana) con:
 
 ### 7.3 Estado y reglas
 
-- El CRS se guarda **por dibujo**: almacén de sesión indexado por el id de
-  pestaña (`src/app/geo_crs.rs`), igual que otras memorias por pestaña del
-  proyecto. Cuando otro documento sustituye al de la pestaña (abrir, NEW,
-  CLEAR) la asignación se **olvida** (`forget_tab`, llamado desde
-  `DocumentTab::note_document_loaded` y desde CLEAR), para que nunca pase a
-  otro dibujo.
-- Si el usuario no ha asignado nada, el CRS se toma del objeto **GEODATA** del
-  dibujo (código Autodesk como `UTM84-14N`, o nombre del WKT).
-- **La asignación es solo metadato**: no modifica ninguna entidad, no marca
-  el dibujo como modificado y no se guarda todavía en el archivo (eso es la
-  Fase 5, en GEODATA). Hay una prueba que lo verifica.
-- La barra de estado muestra el código del CRS del dibujo (antes solo mostraba
-  el de GEODATA).
+> Actualizado en la Fase 5: el CRS se guarda **en el dibujo** (XRECORD
+> `OCS_GEOSPATIAL`), con deshacer y recuperación al abrir. Ver `project.md`.
+
+- Si el dibujo no tiene registro propio, el CRS se toma del objeto
+  **GEODATA** (código Autodesk como `UTM84-14N`, o nombre del WKT).
+- **Asignar un CRS es solo metadato**: no modifica ninguna entidad. Para
+  mover el dibujo a otro CRS está `GEOREF TRANSFORM`.
+- La barra de estado muestra el código del CRS del dibujo.
 
 ### 7.4 Archivos
 
@@ -228,6 +223,6 @@ Dependencias transitivas nuevas en `Cargo.lock`: `proj4rs-geodesic` 0.2.0
 - Compilación para wasm32 **no verificada** todavía (el target no está
   instalado en el equipo de desarrollo); el crate no tiene código específico
   de plataforma.
-- La asignación del CRS al dibujo es de sesión: no se guarda en el archivo
-  hasta la Fase 5 (persistencia en GEODATA). La pestaña GEOSPATIAL de la
-  cinta llega en la Fase 7; de momento se abre con el comando GEOCRS.
+- Desde la Fase 5 la asignación se guarda en el propio dibujo (XRECORD
+  `OCS_GEOSPATIAL`, ver `project.md`). La pestaña GEOSPATIAL de la cinta
+  llega en la Fase 7; de momento se abre con el comando GEOCRS.

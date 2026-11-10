@@ -2944,7 +2944,6 @@ impl OpenCADStudio {
                 let i = self.active_tab;
                 self.push_undo_snapshot(i, "CLEAR");
                 self.tabs[i].scene.reset_to_new_drawing();
-                crate::app::geo_crs::forget_tab(self.tabs[i].id);
                 self.tabs[i].properties = PropertiesPanel::empty();
                 let doc_layers = self.tabs[i].scene.document.layers.clone();
                 let vp_info = self.tabs[i].scene.viewport_list();
