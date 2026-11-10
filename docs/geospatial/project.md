@@ -70,7 +70,7 @@ de deshacer**, con `transform_entities` del CAD (girar, escalar, trasladar).
 | Georreferenciar por dos puntos de control; traslación y rotación | `GEOREF 2P x1,y1 E1,N1 x2,y2 E2,N2` — traslación + rotación + escala (p. ej. un dibujo en mm) |
 | | `… RIGID` — escala fija 1; informa del error en los puntos de control |
 | Transformar físicamente a otro CRS | `GEOREF TRANSFORM <crs> [FORCE]` |
-| Consultar coordenadas geográficas | `GEOINFO [x,y]` — longitud/latitud (decimal y sexagesimal) y zona UTM; sin punto, el centro de la vista |
+| Consultar coordenadas geográficas | `GEOINFO [x,y \| CENTER]` — longitud/latitud (decimal y sexagesimal) y zona UTM; sin argumento, de los puntos que se designen (desde la Fase 6; ver [gis.md](gis.md)) |
 
 ### `GEOREF TRANSFORM`: honesto con el error
 

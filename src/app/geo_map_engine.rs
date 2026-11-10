@@ -81,7 +81,7 @@ pub(crate) struct TileResult {
 }
 
 enum Slot {
-    Ready { model: ImageModel, used: u64 },
+    Ready { model: Box<ImageModel>, used: u64 },
     Failed,
     /// Not available offline; asked again once back online.
     Unavailable,
@@ -355,9 +355,12 @@ fn tile_model(key: &LayerKey, tile: TileId, decoded: DecodedTile) -> ImageModel 
 }
 
 impl OpenCADStudio {
-    /// Whether the map engine needs its tick (the active drawing shows a map).
+    /// Whether the map engine needs its tick: the active drawing shows a
+    /// map, or still has map tiles on screen that the next tick removes
+    /// (the map was just turned off or its CRS removed).
     pub(in crate::app) fn geo_map_wants_tick(&self) -> bool {
-        self.map_setting(self.active_tab).1
+        let i = self.active_tab;
+        self.map_setting(i).1 || self.tabs.get(i).is_some_and(|t| !t.scene.map_tiles.is_empty())
     }
 
     /// Drops every drawing's map layer (memory cache included); the next
@@ -593,7 +596,7 @@ impl OpenCADStudio {
                     layer.downloads += 1;
                 }
                 let model = tile_model(&layer.key, r.tile, decoded);
-                layer.tiles.insert(r.tile, Slot::Ready { model, used: layer.clock });
+                layer.tiles.insert(r.tile, Slot::Ready { model: Box::new(model), used: layer.clock });
             }
             Err(TileError::NoData) => {
                 // No data this fine here: cap the layer one level coarser and
@@ -671,7 +674,7 @@ impl OpenCADStudio {
                 .filter_map(|(t, s)| match s {
                     Slot::Ready { model, .. } if t.level < level => {
                         let e = layer.grid.tile_extent(*t)?;
-                        e.intersection(&view).map(|_| (t.level, model, *t))
+                        e.intersection(&view).map(|_| (t.level, &**model, *t))
                     }
                     _ => None,
                 })
@@ -683,7 +686,7 @@ impl OpenCADStudio {
         for t in &layer.wanted {
             if let Some(Slot::Ready { model, used }) = layer.tiles.get_mut(t) {
                 *used = clock;
-                models.push(model.clone());
+                models.push((**model).clone());
             }
         }
         let keys: Vec<String> = models.iter().map(|m| m.file_path.clone()).collect();
@@ -848,6 +851,22 @@ mod tests {
         assert_eq!(app.map_attribution().as_deref().map(|a| a.contains("Esri")), Some(true));
         // A freed request slot is refilled at once.
         assert_eq!(app.geo.map.engine.in_flight(tab_id(&app)), MAX_IN_FLIGHT);
+    }
+
+    #[test]
+    fn turning_the_map_off_removes_the_tiles_on_screen() {
+        let mut app = boca_scenario();
+        let _ = app.on_geo_map_tick();
+        let first = app.geo.map.engine.wanted(tab_id(&app))[0];
+        deliver(&mut app, first);
+        assert!(!app.tabs[app.active_tab].scene.map_tiles.is_empty());
+        let _ = app.dispatch_command("GEOMAP OFF");
+        // The tick keeps running until the tiles are gone…
+        assert!(app.geo_map_wants_tick());
+        let _ = app.on_geo_map_tick();
+        assert!(app.tabs[app.active_tab].scene.map_tiles.is_empty());
+        // …and then stops.
+        assert!(!app.geo_map_wants_tick());
     }
 
     #[test]

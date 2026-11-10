@@ -14,6 +14,7 @@ pub mod file_association;
 pub mod font_repo;
 pub(crate) mod fs_access;
 pub mod georef;
+pub(crate) mod gis_files;
 pub(crate) mod map_tiles;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tile_cache;

@@ -8,7 +8,7 @@
 //! | `GEOREF POINT x,y LL lon,lat` | the same with a WGS 84 target |
 //! | `GEOREF 2P x1,y1 E1,N1 x2,y2 E2,N2 [RIGID]` | two control points: translation + rotation (+ scale unless RIGID) |
 //! | `GEOREF TRANSFORM <crs> [FORCE]` | move the whole drawing into another CRS and assign it — refused when a rigid move cannot represent it within [`TRANSFORM_TOLERANCE`] |
-//! | `GEOINFO [x,y]` | geographic coordinates of a point (default: view centre) |
+//! | `GEOINFO [x,y | CENTER]` | geographic coordinates of a point, of the view centre, or (no argument) of picked points |
 //!
 //! All of model space is moved (locked layers excepted, as every edit does).
 
@@ -50,7 +50,12 @@ impl OpenCADStudio {
         let (verb, rest) = cmd.split_once(char::is_whitespace).unwrap_or((cmd, ""));
         let words: Vec<&str> = rest.split_whitespace().collect();
         if verb.eq_ignore_ascii_case("GEOINFO") {
-            self.geo_info(i, words.first().copied());
+            match words.first() {
+                Some(w) if w.eq_ignore_ascii_case("CENTER") || w.eq_ignore_ascii_case("C") => self.geo_info(i, None),
+                Some(w) => self.geo_info(i, Some(w)),
+                // No point: pick points on the drawing.
+                None => self.start_geo_info(i),
+            }
             return Some(self.finish_dispatch(cmd));
         }
         if !verb.eq_ignore_ascii_case("GEOREF") {

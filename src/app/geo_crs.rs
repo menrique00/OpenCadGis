@@ -47,6 +47,8 @@ pub(crate) struct GeoState {
     pub(crate) dialog: Option<State>,
     /// Map providers and the GEOMAP dialog.
     pub(super) map: super::geo_map::MapState,
+    /// Drawing CRS → WGS 84 for the status bar's cursor readout, by CRS id.
+    pub(super) cursor_ll: std::cell::RefCell<Option<(String, ocs_geo::crs::Transformer)>>,
 }
 
 impl Default for GeoState {
@@ -65,6 +67,7 @@ impl Default for GeoState {
             catalog,
             dialog: None,
             map: Default::default(),
+            cursor_ll: Default::default(),
         }
     }
 }

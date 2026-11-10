@@ -1277,6 +1277,10 @@ impl OpenCADStudio {
             // ATTSYNC <block> names its block on the line; a bare ATTSYNC
             // still asks its [?/Name/Select] question.
             || (tokens[0].eq_ignore_ascii_case("ATTSYNC") && tokens.len() > 1)
+            // The geospatial commands parse their own arguments (paths in
+            // quotes, `?`, keywords); a bare GEOCRS / GEOMAP opens a dialog
+            // and a bare GEOGRID draws an automatic grid.
+            || super::super::geo_tools::takes_inline_arguments(tokens[0])
         {
             return self.dispatch_command(cmd);
         }

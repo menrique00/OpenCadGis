@@ -9322,3 +9322,39 @@ geo-ref =
     .info = Point { $x }, { $y } ({ $crs })
     .info-ll =   WGS 84: longitude { $lon }, latitude { $lat } ({ $dms })
     .info-utm =   UTM zone { $zone } (EPSG:{ $epsg })
+geo-gis =
+    .import-usage = GEOIMPORT <file> [LAYER name] [CRS id] [X column Y column [Z column]] — GeoJSON, Shapefile (.shp), GeoPackage (.gpkg) or CSV/TXT with coordinate columns. Put paths with spaces in quotes.
+    .export-usage = GEOEXPORT <file.geojson> [SELECTED] — model space (or the selection) as GeoJSON in WGS 84, with GIS attributes and layer.
+    .read-failed = Could not read the GIS data: { $error }
+    .crs-adopted = The drawing had no coordinate system; it now uses the data's: { $crs }.
+    .crs-assumed = The data does not say which coordinate system it uses; it is taken to be in the drawing's (add CRS <id> to say otherwise).
+    .reprojected = Reprojected from { $from } to { $to } (the drawing's coordinate system).
+    .imported = Imported { $features } features as { $entities } objects on layer { $layer } ({ $fields } attribute fields).
+    .no-geometry = { $count } features without geometry were skipped.
+    .attr-select = Select the objects first, then run GEOATTR.
+    .attr-none = The selected objects carry no GIS attributes.
+    .attr-head = Object { $handle } — { $dataset } #{ $number }
+    .exported = Exported { $count } features to { $path } ({ $skipped } objects of other types skipped).
+    .write-failed = Could not write { $path }: { $error }
+geo-tools =
+    .pick-first = GEODIST  Specify first point:
+    .pick-second = GEODIST  Specify second point:
+    .pick-vertex = GEOAREA  Specify polygon vertex:
+    .pick-vertex-or-enter = GEOAREA  Specify next vertex or press Enter to measure:
+    .pick-info = GEOINFO  Specify point (Enter to finish):
+    .dist-grid = Grid distance = { $distance } ({ $crs })
+    .dist-scale =   Grid scale factor = { $scale } ({ $ppm } ppm)
+    .dist-ellipsoid =   Ellipsoid distance (WGS 84) = { $distance } m, azimuth { $azimuth }
+    .area-grid = Grid area = { $area }, perimeter = { $perimeter } ({ $crs })
+    .area-ellipsoid =   Ellipsoid area (WGS 84) = { $area } m² ({ $ha } ha), perimeter = { $perimeter } m
+    .info-point = { $x }, { $y } → longitude { $lon }, latitude { $lat } ({ $dms })
+    .image-usage = GEOIMAGE <image file> [CRS id] [FORCE] — inserts a raster georeferenced by GeoTIFF tags or a world file (.tfw, .jgw, .pgw, .wld), in the drawing's coordinate system.
+    .image-no-georef = The image has no georeference: neither GeoTIFF tags nor a world file (.tfw, .jgw, .pgw, .wld) beside it. Use IMAGE to place it by hand.
+    .image-refused = Not inserted: the image is in another coordinate system and moving it whole would misplace it by up to { $residual } (half a pixel is { $pixel }). Reproject it first in a GIS (gdalwarp) or add FORCE.
+    .image-reprojected = Raster moved from { $from } to { $to } as a whole (largest error { $residual }).
+    .image-done = Inserted a { $width }×{ $height } px raster, pixel { $pixel }, on layer { $layer }.
+    .grid-usage = GEOGRID [UTM | LL] [interval] — interval in drawing units (UTM) or degrees, minutes (1') or seconds (30") for LL; GEOGRID ERASE removes it.
+    .grid-too-dense = That interval gives too many grid lines for this drawing; use a larger one.
+    .grid-done = Drew { $count } grid lines ({ $crs }, every { $interval }) on layer { $layer }.
+    .grid-erased = Removed { $count } grid objects.
+    .grid-empty = The drawing is empty: there is nothing to fit a grid to.

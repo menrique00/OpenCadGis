@@ -94,6 +94,8 @@ mod geo_cache;
 mod geo_project;
 /// GEOREF / GEOINFO: georeferencing tools that move the drawing.
 mod geo_georef;
+mod geo_gis;
+mod geo_tools;
 #[cfg(test)]
 mod qselect_tests;
 mod quick_calc;

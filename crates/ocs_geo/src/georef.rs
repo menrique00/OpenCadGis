@@ -11,6 +11,11 @@
 //!   large for that to be honest.
 //!
 //! A similarity is `p' = s·R(θ)·p + t`.
+//!
+//! * [`Affine`] / [`reprojection_affine`] — the general 6-parameter affine
+//!   map, for things that can carry one (a raster image has independent
+//!   u / v pixel vectors): it also absorbs a CRS change that scales north
+//!   and east differently, such as Web Mercator → UTM (≈ 0.6 % at 19°N).
 
 use crate::crs::Transformer;
 use crate::tiles::Extent;
@@ -163,39 +168,132 @@ fn fit_report(sim: Similarity, src: &[(f64, f64)], dst: &[(f64, f64)]) -> Fit {
     }
 }
 
+/// `samples × samples` points over `area` (with `offset` cells inside the
+/// edges) and their images under `transformer`.
+fn sample_pairs(transformer: &Transformer, area: &Extent, k: usize, offset: f64) -> Result<Vec<ControlPair>, GeoError> {
+    let mut pts = Vec::with_capacity(k * k);
+    for j in 0..k {
+        for i in 0..k {
+            let fx = (i as f64 + offset) / (k as f64 - 1.0 + 2.0 * offset);
+            let fy = (j as f64 + offset) / (k as f64 - 1.0 + 2.0 * offset);
+            pts.push((area.xmin + fx * area.width(), area.ymin + fy * area.height()));
+        }
+    }
+    pts.into_iter()
+        .map(|p| transformer.transform(p.0, p.1).map(|q| (p, q)))
+        .collect()
+}
+
 /// The similarity best approximating `transformer` over `area` (sampled on
 /// a `samples × samples` grid), with the residual measured on a finer,
 /// offset grid. Over a construction site the residual is millimetres; over
 /// a whole UTM zone it is metres — the caller decides what is acceptable.
 pub fn reprojection_similarity(transformer: &Transformer, area: &Extent, samples: usize) -> Result<Fit, GeoError> {
     let n = samples.max(2);
-    let grid = |k: usize, offset: f64| -> Vec<(f64, f64)> {
-        let mut pts = Vec::with_capacity(k * k);
-        for j in 0..k {
-            for i in 0..k {
-                let fx = (i as f64 + offset) / (k as f64 - 1.0 + 2.0 * offset);
-                let fy = (j as f64 + offset) / (k as f64 - 1.0 + 2.0 * offset);
-                pts.push((area.xmin + fx * area.width(), area.ymin + fy * area.height()));
-            }
-        }
-        pts
-    };
-    let pairs: Vec<_> = grid(n, 0.0)
-        .into_iter()
-        .map(|p| transformer.transform(p.0, p.1).map(|q| (p, q)))
-        .collect::<Result<_, _>>()?;
-    let fit = Similarity::fit(&pairs)?;
+    let fit = Similarity::fit(&sample_pairs(transformer, area, n, 0.0)?)?;
     // Check on other points than the fitted ones (cell centres).
-    let check: Vec<_> = grid(n * 2, 0.5)
-        .into_iter()
-        .map(|p| transformer.transform(p.0, p.1).map(|q| (p, q)))
-        .collect::<Result<_, _>>()?;
-    let (src, dst): (Vec<_>, Vec<_>) = check.into_iter().unzip();
+    let (src, dst): (Vec<_>, Vec<_>) = sample_pairs(transformer, area, n * 2, 0.5)?.into_iter().unzip();
     let verified = fit_report(fit.similarity, &src, &dst);
     Ok(Fit {
         similarity: fit.similarity,
         max_residual: verified.max_residual.max(fit.max_residual),
         rms_residual: verified.rms_residual,
+    })
+}
+
+/// `x' = a·x + b·y + c`, `y' = d·x + e·y + f`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Affine {
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+    pub d: f64,
+    pub e: f64,
+    pub f: f64,
+}
+
+impl Affine {
+    pub fn apply(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        (self.a * x + self.b * y + self.c, self.d * x + self.e * y + self.f)
+    }
+
+    /// The linear part only (directions and lengths, no translation).
+    pub fn apply_vector(&self, (x, y): (f64, f64)) -> (f64, f64) {
+        (self.a * x + self.b * y, self.d * x + self.e * y)
+    }
+
+    /// Least squares over `pairs` (source, target); at least three points
+    /// not on one line.
+    pub fn fit(pairs: &[ControlPair]) -> Result<AffineFit, GeoError> {
+        let n = pairs.len() as f64;
+        let bad = |reason| GeoError::InvalidCoordinate { x: n, y: 0.0, reason };
+        if pairs.len() < 3 {
+            return Err(bad("at least three control points are needed"));
+        }
+        let mean = |f: &dyn Fn(&ControlPair) -> f64| pairs.iter().map(f).sum::<f64>() / n;
+        let (sx, sy) = (mean(&|p| p.0 .0), mean(&|p| p.0 .1));
+        let (dx, dy) = (mean(&|p| p.1 .0), mean(&|p| p.1 .1));
+        let (mut xx, mut xy, mut yy, mut xu, mut yu, mut xv, mut yv) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        for ((x, y), (u, v)) in pairs {
+            let (x, y, u, v) = (x - sx, y - sy, u - dx, v - dy);
+            xx += x * x;
+            xy += x * y;
+            yy += y * y;
+            xu += x * u;
+            yu += y * u;
+            xv += x * v;
+            yv += y * v;
+        }
+        let det = xx * yy - xy * xy;
+        if det.abs() <= 1e-24 * (xx * yy).max(1e-300) {
+            return Err(bad("the control points must not lie on one line"));
+        }
+        let (a, b) = ((xu * yy - yu * xy) / det, (yu * xx - xu * xy) / det);
+        let (d, e) = ((xv * yy - yv * xy) / det, (yv * xx - xv * xy) / det);
+        let affine = Affine {
+            a,
+            b,
+            c: dx - (a * sx + b * sy),
+            d,
+            e,
+            f: dy - (d * sx + e * sy),
+        };
+        Ok(affine.report(pairs))
+    }
+
+    fn report(self, pairs: &[ControlPair]) -> AffineFit {
+        let (mut max, mut sum): (f64, f64) = (0.0, 0.0);
+        for (s, d) in pairs {
+            let p = self.apply(*s);
+            let e = (p.0 - d.0).hypot(p.1 - d.1);
+            max = max.max(e);
+            sum += e * e;
+        }
+        AffineFit {
+            affine: self,
+            max_residual: max,
+            rms_residual: (sum / pairs.len().max(1) as f64).sqrt(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AffineFit {
+    pub affine: Affine,
+    pub max_residual: f64,
+    pub rms_residual: f64,
+}
+
+/// The affine map best approximating `transformer` over `area`, with the
+/// residual measured on other points than the fitted ones.
+pub fn reprojection_affine(transformer: &Transformer, area: &Extent, samples: usize) -> Result<AffineFit, GeoError> {
+    let n = samples.max(2);
+    let fit = Affine::fit(&sample_pairs(transformer, area, n, 0.0)?)?;
+    let check = fit.affine.report(&sample_pairs(transformer, area, n * 2, 0.5)?);
+    Ok(AffineFit {
+        affine: fit.affine,
+        max_residual: check.max_residual.max(fit.max_residual),
+        rms_residual: check.rms_residual,
     })
 }
 
@@ -270,5 +368,29 @@ mod tests {
         let region = Extent::new(750_000.0, 2_070_000.0, 850_000.0, 2_170_000.0);
         let big = reprojection_similarity(&t, &region, 5).unwrap();
         assert!(big.max_residual > 1.0, "region: {} m", big.max_residual);
+    }
+
+    #[test]
+    fn affine_fit_and_web_mercator_anisotropy() {
+        let truth = Affine { a: 0.94, b: 0.01, c: 1.0e6, d: -0.02, e: 0.95, f: -9.0e6 };
+        let src = [(0.0, 0.0), (500.0, 0.0), (0.0, 400.0), (300.0, 250.0)];
+        let pairs: Vec<_> = src.iter().map(|p| (*p, truth.apply(*p))).collect();
+        let fit = Affine::fit(&pairs).unwrap();
+        assert!(fit.max_residual < 1e-6);
+        assert!((fit.affine.a - 0.94).abs() < 1e-12 && (fit.affine.f + 9.0e6).abs() < 1e-6);
+        assert!(Affine::fit(&pairs[..2]).is_err());
+        let line = [((0.0, 0.0), (0.0, 0.0)), ((1.0, 1.0), (1.0, 1.0)), ((2.0, 2.0), (2.0, 2.0))];
+        assert!(Affine::fit(&line).is_err(), "collinear");
+
+        // A 600 m Web Mercator image near Boca del Río into UTM 14N: a
+        // similarity misses by about a metre (EPSG:3857 is not conformal on
+        // the ellipsoid), the affine map by millimetres.
+        let cat = CrsCatalog::builtin();
+        let t = Transformer::from_ids(&cat, "EPSG:3857", "EPSG:32614").unwrap();
+        let img = Extent::new(-10_702_712.7, 2_170_200.0, -10_702_101.2, 2_170_658.7);
+        let sim = reprojection_similarity(&t, &img, 6).unwrap();
+        let aff = reprojection_affine(&t, &img, 6).unwrap();
+        assert!(sim.max_residual > 0.5, "similarity {}", sim.max_residual);
+        assert!(aff.max_residual < 0.01, "affine {}", aff.max_residual);
     }
 }

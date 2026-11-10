@@ -9322,3 +9322,39 @@ geo-ref =
     .info = Punto { $x }, { $y } ({ $crs })
     .info-ll =   WGS 84: longitud { $lon }, latitud { $lat } ({ $dms })
     .info-utm =   Zona UTM { $zone } (EPSG:{ $epsg })
+geo-gis =
+    .import-usage = GEOIMPORT <archivo> [LAYER nombre] [CRS id] [X columna Y columna [Z columna]] — GeoJSON, Shapefile (.shp), GeoPackage (.gpkg) o CSV/TXT con columnas de coordenadas. Ponga entre comillas las rutas con espacios.
+    .export-usage = GEOEXPORT <archivo.geojson> [SELECTED] — el espacio modelo (o la selección) como GeoJSON en WGS 84, con atributos GIS y capa.
+    .read-failed = No se pudieron leer los datos GIS: { $error }
+    .crs-adopted = El dibujo no tenía sistema de coordenadas; ahora usa el de los datos: { $crs }.
+    .crs-assumed = Los datos no indican su sistema de coordenadas; se toman en el del dibujo (añada CRS <id> para indicar otro).
+    .reprojected = Reproyectado de { $from } a { $to } (el sistema de coordenadas del dibujo).
+    .imported = Se importaron { $features } elementos como { $entities } objetos en la capa { $layer } ({ $fields } campos de atributos).
+    .no-geometry = Se omitieron { $count } elementos sin geometría.
+    .attr-select = Seleccione primero los objetos y ejecute GEOATTR.
+    .attr-none = Los objetos seleccionados no tienen atributos GIS.
+    .attr-head = Objeto { $handle } — { $dataset } n.º { $number }
+    .exported = Se exportaron { $count } elementos a { $path } (se omitieron { $skipped } objetos de otros tipos).
+    .write-failed = No se pudo escribir { $path }: { $error }
+geo-tools =
+    .pick-first = GEODIST  Designe el primer punto:
+    .pick-second = GEODIST  Designe el segundo punto:
+    .pick-vertex = GEOAREA  Designe un vértice del polígono:
+    .pick-vertex-or-enter = GEOAREA  Designe el siguiente vértice o pulse Intro para medir:
+    .pick-info = GEOINFO  Designe un punto (Intro para terminar):
+    .dist-grid = Distancia de cuadrícula = { $distance } ({ $crs })
+    .dist-scale =   Factor de escala de cuadrícula = { $scale } ({ $ppm } ppm)
+    .dist-ellipsoid =   Distancia sobre el elipsoide (WGS 84) = { $distance } m, acimut { $azimuth }
+    .area-grid = Área de cuadrícula = { $area }, perímetro = { $perimeter } ({ $crs })
+    .area-ellipsoid =   Área sobre el elipsoide (WGS 84) = { $area } m² ({ $ha } ha), perímetro = { $perimeter } m
+    .info-point = { $x }, { $y } → longitud { $lon }, latitud { $lat } ({ $dms })
+    .image-usage = GEOIMAGE <archivo de imagen> [CRS id] [FORCE] — inserta un raster georreferenciado por etiquetas GeoTIFF o archivo de mundo (.tfw, .jgw, .pgw, .wld), en el sistema de coordenadas del dibujo.
+    .image-no-georef = La imagen no está georreferenciada: no tiene etiquetas GeoTIFF ni archivo de mundo (.tfw, .jgw, .pgw, .wld) al lado. Use IMAGE para colocarla a mano.
+    .image-refused = No se insertó: la imagen está en otro sistema de coordenadas y moverla entera la desplazaría hasta { $residual } (medio píxel es { $pixel }). Reproyéctela antes en un SIG (gdalwarp) o añada FORCE.
+    .image-reprojected = Raster movido de { $from } a { $to } como un todo (mayor error { $residual }).
+    .image-done = Se insertó un raster de { $width }×{ $height } px, píxel { $pixel }, en la capa { $layer }.
+    .grid-usage = GEOGRID [UTM | LL] [intervalo] — intervalo en unidades del dibujo (UTM) o en grados, minutos (1') o segundos (30") para LL; GEOGRID ERASE la elimina.
+    .grid-too-dense = Ese intervalo da demasiadas líneas para este dibujo; use uno mayor.
+    .grid-done = Se dibujaron { $count } líneas de retícula ({ $crs }, cada { $interval }) en la capa { $layer }.
+    .grid-erased = Se eliminaron { $count } objetos de la retícula.
+    .grid-empty = El dibujo está vacío: no hay nada a lo que ajustar la retícula.

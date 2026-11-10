@@ -36,8 +36,10 @@
 
 pub mod cache;
 pub mod crs;
+pub mod geodesy;
 mod error;
 pub mod georef;
+pub mod gis;
 pub mod map;
 pub mod providers;
 pub mod tiles;
