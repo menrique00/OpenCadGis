@@ -2567,6 +2567,14 @@ pub struct CountDisplay {
     pub error_color: [f32; 4],
 }
 
+/// One drawn view as the map engine sees it (see `Scene::map_view`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct MapViewSample {
+    /// `[xmin, ymin, xmax, ymax]` in drawing units on the z = 0 plane.
+    pub extent: [f64; 4],
+    pub pixels: (u32, u32),
+}
+
 pub struct Scene {
     pub camera: Rc<RefCell<Camera>>,
     /// View saved immediately before the latest navigation operation. ZOOM
@@ -2973,6 +2981,12 @@ pub struct Scene {
     pub solid_models: HashMap<Handle, kernel::brep::Body>,
     /// GPU render data for raster images (RasterImage entities), keyed by handle.
     pub images: HashMap<Handle, ImageModel>,
+    /// Background map tiles (GEOMAP), already reprojected into the drawing
+    /// CRS and in draw order. Owned by `app::geo_map_engine`.
+    pub(crate) map_tiles: Arc<Vec<ImageModel>>,
+    /// What the active Model tile last drew, for the map engine to plan the
+    /// tiles of: drawing-space extent on the z = 0 plane and pixel size.
+    pub(crate) map_view: std::cell::Cell<Option<MapViewSample>>,
     /// The viewport that is currently "entered" (MSPACE mode).
     /// `None` = paper space editing (PSPACE).  Only meaningful when
     /// `current_layout != "Model"`.
@@ -3549,6 +3563,8 @@ impl Scene {
             block_meshes: HashMap::default(),
             solid_models: HashMap::default(),
             images: HashMap::default(),
+            map_tiles: Arc::default(),
+            map_view: Default::default(),
             active_viewport: None,
             bg_color: [33.0 / 255.0, 40.0 / 255.0, 48.0 / 255.0, 1.0],
             paper_bg_color: [1.0, 1.0, 1.0, 1.0],

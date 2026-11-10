@@ -23,6 +23,21 @@ pub(crate) async fn fetch(url: String) -> Result<Vec<u8>, String> {
         .unwrap_or_else(|_| Err("the download thread stopped".to_string()))
 }
 
+/// Fetches `url` and runs `then` on the bytes **on the same worker thread**
+/// (native), so decoding and meshing a tile never runs on the UI thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn fetch_then<T: Send + 'static>(
+    url: String,
+    then: impl FnOnce(Vec<u8>) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(fetch_blocking(&url).and_then(then));
+    });
+    rx.await
+        .unwrap_or_else(|_| Err("the download thread stopped".to_string()))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn fetch_blocking(url: &str) -> Result<Vec<u8>, String> {
     let agent = crate::network::agent(TIMEOUT);
@@ -53,4 +68,13 @@ pub(crate) async fn fetch(url: String) -> Result<Vec<u8>, String> {
             E::TooLarge => "the response is too large".to_string(),
             E::Timeout => "the request timed out".to_string(),
         })
+}
+
+/// Web: the browser has one thread; `then` runs after the fetch settles.
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn fetch_then<T: 'static>(
+    url: String,
+    then: impl FnOnce(Vec<u8>) -> Result<T, String> + 'static,
+) -> Result<T, String> {
+    fetch(url).await.and_then(then)
 }

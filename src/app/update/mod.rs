@@ -13753,6 +13753,8 @@ impl OpenCADStudio {
             Message::Purge(msg) => self.on_purge_dialog(msg),
             Message::GeoCrs(msg) => self.on_geo_crs(msg),
             Message::GeoMap(msg) => self.on_geo_map(msg),
+            Message::GeoMapTick => self.on_geo_map_tick(),
+            Message::GeoMapTile(result) => self.on_geo_map_tile(*result),
             Message::DwgProps(msg) => self.on_drawing_properties(msg),
             Message::SelectSimilarSettingsToggle(bit) => {
                 if let Some(mode) = self.select_similar_settings.as_mut() {

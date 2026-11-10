@@ -41,6 +41,8 @@ pub(crate) struct MapState {
     providers: Vec<Provider>,
     status: FxHashMap<String, ConnStatus>,
     pub(crate) dialog: Option<State>,
+    /// Tile engine state per drawing (`app::geo_map_engine`).
+    pub(super) engine: super::geo_map_engine::MapEngine,
 }
 
 impl Default for MapState {
@@ -70,11 +72,21 @@ impl Default for MapState {
             providers,
             status,
             dialog: None,
+            engine: Default::default(),
         }
     }
 }
 
 impl MapState {
+    pub(super) fn provider_by_id(&self, id: &str) -> Option<&Provider> {
+        self.provider(id)
+    }
+
+    /// No request for this provider's description was ever made.
+    pub(super) fn never_connected(&self, id: &str) -> bool {
+        !self.status.contains_key(id)
+    }
+
     fn provider(&self, id: &str) -> Option<&Provider> {
         self.providers.iter().find(|p| p.config.id.eq_ignore_ascii_case(id))
     }
@@ -256,6 +268,10 @@ impl OpenCADStudio {
         self.refresh_geo_map_dialog();
         self.active_modal = Some(ModalKind::GeoMap);
         self.reset_modal_geometry();
+    }
+
+    pub(super) fn connect_provider_task(&mut self, id: &str) -> Task<Message> {
+        self.connect_provider(id)
     }
 
     /// Starts reading the service description of provider `id`.

@@ -7,6 +7,8 @@
 //!   parameters, coordinate transformations and automatic UTM zone detection.
 //! * [`tiles`] — tile grids: levels, resolutions, tile addressing and the
 //!   tiles covering a view.
+//! * [`map`] — map engine logic: the tiles a view needs and each tile's
+//!   reprojected mesh in the drawing CRS.
 //! * [`providers`] — map services (ArcGIS REST MapServer, XYZ): service
 //!   descriptions, tile URLs, attribution, tile validation. Network-free:
 //!   the host performs the requests.
@@ -32,6 +34,7 @@
 
 pub mod crs;
 mod error;
+pub mod map;
 pub mod providers;
 pub mod tiles;
 

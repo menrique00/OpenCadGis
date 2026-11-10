@@ -9261,3 +9261,6 @@ geo-map =
     .origin = Grid origin
     .extent = Full extent
     .export-allowed = Offline export allowed
+    .tiles-failed = Background map tiles could not be loaded: { $reason }
+    .zoom-usage = GEOZOOM <longitude> <latitude> [width in metres] centres the view on a geographic position.
+    .zoomed = View centred on { $x }, { $y } ({ $crs }).

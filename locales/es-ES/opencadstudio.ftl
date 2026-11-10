@@ -9288,3 +9288,6 @@ geo-map =
     .origin = Origen de la rejilla
     .extent = Extensión completa
     .export-allowed = Exportación sin conexión permitida
+    .tiles-failed = No se pudieron cargar teselas del mapa de fondo: { $reason }
+    .zoom-usage = GEOZOOM <longitud> <latitud> [ancho en metros] centra la vista en una posición geográfica.
+    .zoomed = Vista centrada en { $x }, { $y } ({ $crs }).

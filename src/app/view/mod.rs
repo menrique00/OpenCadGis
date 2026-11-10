@@ -3180,6 +3180,33 @@ bg={bg_ms:.1}ms n={view_count}"
         if let Some(e) = left_edge {
             parts.push(e);
         }
+        // Map attribution (required by the providers' terms) over the view's
+        // bottom-right corner while a background map is drawn.
+        let viewport_stack: Element<'_, Message> = match self.map_attribution() {
+            Some(attribution) => iced::widget::stack![
+                viewport_stack,
+                iced::widget::container(
+                    iced::widget::container(
+                        iced::widget::text(format!("© {attribution}"))
+                            .size(10)
+                            .color(iced::Color::from_rgb(0.15, 0.15, 0.15)),
+                    )
+                    .padding([2, 6])
+                    .width(iced::Length::Shrink)
+                    .style(|_| iced::widget::container::Style {
+                        background: Some(iced::Color::from_rgba(1.0, 1.0, 1.0, 0.72).into()),
+                        ..Default::default()
+                    }),
+                )
+                .width(Fill)
+                .height(Fill)
+                .align_x(iced::alignment::Horizontal::Right)
+                .align_y(iced::alignment::Vertical::Bottom)
+                .padding(4),
+            ]
+            .into(),
+            None => viewport_stack.into(),
+        };
         parts.push(
             crate::ui::wrap_bar::PosReport::new(VIEWPORT_CAPTURE_BOUNDS_ID, viewport_stack).into(),
         );
@@ -3851,6 +3878,13 @@ impl OpenCADStudio {
         };
         // Expire the QuickCalc status message ("Copied 870").
         // Open or close a ribbon popup or slide-out after its delay.
+        // Map engine heartbeat: plan / request / publish background map
+        // tiles, only while the active drawing shows a map.
+        let geo_map_tick = if self.geo_map_wants_tick() {
+            iced::time::every(std::time::Duration::from_millis(100)).map(|_| Message::GeoMapTick)
+        } else {
+            Subscription::none()
+        };
         let ribbon_minimize = if self.ribbon.wants_tick() {
             iced::time::every(std::time::Duration::from_millis(50)).map(|_| Message::RibbonTick)
         } else {
@@ -3982,6 +4016,7 @@ impl OpenCADStudio {
             caret_blink,
             quick_calc_flash,
             ribbon_minimize,
+            geo_map_tick,
             web_fonts,
             autosave,
             plugin_drain,

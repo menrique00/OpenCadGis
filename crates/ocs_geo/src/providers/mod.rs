@@ -307,9 +307,52 @@ pub fn validate_tile(bytes: &[u8]) -> Result<TileFormat, ProviderError> {
     }))
 }
 
+/// Whether decoded RGBA pixels are a "no data here" placeholder rather than
+/// map content. ArcGIS Online answers tiles beyond its coverage with HTTP 200
+/// and a valid JPEG ("Map data not yet available"): flat grey RGB(204, 204,
+/// 204) over ~94 % of the pixels. Measured on World Imagery at Boca del Río:
+/// levels 16–19 are imagery (0 % such pixels), levels 20–21 are the
+/// placeholder. Real imagery does not come near a single exact grey.
+pub fn is_placeholder_tile(rgba: &[u8]) -> bool {
+    let pixels = rgba.len() / 4;
+    if pixels == 0 {
+        return false;
+    }
+    let flat_grey = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| {
+            let (r, g, b) = (p[0], p[1], p[2]);
+            (200..=208).contains(&r) && r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2
+        })
+        .count();
+    flat_grey * 100 >= pixels * 85
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placeholder_tiles_are_told_from_imagery() {
+        let tile = |rgb: [u8; 3], share: f64| {
+            let n = 256 * 256;
+            let flat = (n as f64 * share) as usize;
+            let mut v = Vec::with_capacity(n * 4);
+            for i in 0..n {
+                let c = if i < flat { rgb } else { [(i % 251) as u8, (i % 241) as u8, (i % 239) as u8] };
+                v.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+            v
+        };
+        assert!(is_placeholder_tile(&tile([204, 204, 204], 0.94)), "ESRI no-data tile");
+        assert!(is_placeholder_tile(&tile([203, 204, 205], 0.9)), "JPEG noise");
+        assert!(!is_placeholder_tile(&tile([204, 204, 204], 0.5)), "half grey is content");
+        assert!(!is_placeholder_tile(&tile([34, 57, 31], 0.95)), "flat vegetation is content");
+        assert!(!is_placeholder_tile(&tile([204, 180, 160], 0.95)), "flat sand is content");
+        assert!(!is_placeholder_tile(&[]));
+    }
 
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()

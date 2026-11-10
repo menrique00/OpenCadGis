@@ -86,6 +86,8 @@ mod purge_dialog;
 mod geo_crs;
 /// Map providers (GEOMAP) and the background map per drawing.
 mod geo_map;
+/// Map engine: tiles of the active view, reprojected into the drawing CRS.
+mod geo_map_engine;
 #[cfg(test)]
 mod qselect_tests;
 mod quick_calc;
@@ -4129,6 +4131,10 @@ pub enum Message {
     Purge(crate::ui::window::purge::PurgeMsg),
     GeoCrs(crate::ui::window::geo_crs::GeoCrsMsg),
     GeoMap(crate::ui::window::geo_map::GeoMapMsg),
+    /// Map engine heartbeat (only while a background map is shown).
+    GeoMapTick,
+    /// A background map tile finished loading.
+    GeoMapTile(Box<geo_map_engine::TileResult>),
     DwgProps(crate::ui::window::drawing_properties::DwgPropsMsg),
     /// Select Similar settings: flip one SELECTSIMILARMODE bit.
     SelectSimilarSettingsToggle(u16),
