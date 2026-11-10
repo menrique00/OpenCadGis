@@ -314,6 +314,7 @@ impl OpenCADStudio {
             Some(Rename) => self.rename_dialog = None,
             Some(Purge) => self.purge_dialog = None,
             Some(GeoCrs) => self.geo.dialog = None,
+            Some(GeoMap) => self.geo.map.dialog = None,
             Some(DrawingProperties) => self.drawing_properties = None,
             Some(SelectSimilarSettings) => self.select_similar_settings = None,
             Some(BlockSaveAs) => self.block_save_as = None,
@@ -13751,6 +13752,7 @@ impl OpenCADStudio {
             Message::Rename(msg) => self.on_rename_dialog(msg),
             Message::Purge(msg) => self.on_purge_dialog(msg),
             Message::GeoCrs(msg) => self.on_geo_crs(msg),
+            Message::GeoMap(msg) => self.on_geo_map(msg),
             Message::DwgProps(msg) => self.on_drawing_properties(msg),
             Message::SelectSimilarSettingsToggle(bit) => {
                 if let Some(mode) = self.select_similar_settings.as_mut() {

@@ -18,3 +18,8 @@ publish = false
 proj4rs = { version = "0.3", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+# Live connection tests only (tests/live_esri.rs, #[ignore]d). Same version
+# and features the application already uses, so nothing new enters the tree.
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }

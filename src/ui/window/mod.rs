@@ -55,6 +55,7 @@ pub mod plugin_panel;
 pub mod print_all;
 pub mod purge;
 pub mod geo_crs;
+pub mod geo_map;
 pub mod quick_calc;
 pub mod recovery;
 pub mod refedit_dialog;

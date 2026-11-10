@@ -4380,6 +4380,7 @@ dependencies = [
  "proj4rs",
  "serde",
  "serde_json",
+ "ureq",
 ]
 
 [[package]]

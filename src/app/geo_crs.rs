@@ -36,6 +36,10 @@ pub(crate) struct TabCrs {
     /// `Some(None)`: explicitly cleared (ignore GEODATA); `None`: untouched.
     drawing: Option<Option<String>>,
     display: Option<String>,
+    /// Background map provider id (`app::geo_map`).
+    pub(super) map_provider: Option<String>,
+    /// Background map shown.
+    pub(super) map_on: bool,
 }
 
 /// Where the drawing's CRS comes from.
@@ -52,8 +56,10 @@ pub(crate) enum CrsSource {
 
 pub(crate) struct GeoState {
     /// Built-in catalogue plus the user's custom CRS.
-    catalog: CrsCatalog,
+    pub(super) catalog: CrsCatalog,
     pub(crate) dialog: Option<State>,
+    /// Map providers and the GEOMAP dialog.
+    pub(super) map: super::geo_map::MapState,
 }
 
 /// The CRS assigned per drawing, keyed by tab id. A session store like the
@@ -73,7 +79,7 @@ pub(in crate::app) fn forget_tab(tab_id: u64) {
     per_tab().remove(&tab_id);
 }
 
-fn assigned(tab_id: u64) -> Option<TabCrs> {
+pub(super) fn assigned(tab_id: u64) -> Option<TabCrs> {
     per_tab().get(&tab_id).cloned()
 }
 
@@ -89,7 +95,11 @@ impl Default for GeoState {
                 }
             }
         }
-        Self { catalog, dialog: None }
+        Self {
+            catalog,
+            dialog: None,
+            map: Default::default(),
+        }
     }
 }
 
@@ -166,7 +176,7 @@ impl OpenCADStudio {
     /// Updates tab `i`'s entry. (A closed tab leaves its few bytes behind
     /// for the session; tab ids are never reused, so they cannot leak into
     /// another drawing.)
-    fn update_tab_crs(&self, i: usize, f: impl FnOnce(&mut TabCrs)) {
+    pub(super) fn update_tab_crs(&self, i: usize, f: impl FnOnce(&mut TabCrs)) {
         if let Some(tab_id) = self.tabs.get(i).map(|t| t.id) {
             f(per_tab().entry(tab_id).or_default());
         }

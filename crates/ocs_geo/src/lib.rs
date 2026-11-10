@@ -5,6 +5,11 @@
 //!
 //! * [`crs`] — coordinate reference system catalogue, custom CRS, projection
 //!   parameters, coordinate transformations and automatic UTM zone detection.
+//! * [`tiles`] — tile grids: levels, resolutions, tile addressing and the
+//!   tiles covering a view.
+//! * [`providers`] — map services (ArcGIS REST MapServer, XYZ): service
+//!   descriptions, tile URLs, attribution, tile validation. Network-free:
+//!   the host performs the requests.
 //!
 //! # Coordinate conventions
 //!
@@ -27,5 +32,7 @@
 
 pub mod crs;
 mod error;
+pub mod providers;
+pub mod tiles;
 
 pub use error::GeoError;

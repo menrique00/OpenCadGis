@@ -84,6 +84,8 @@ mod properties;
 mod purge_dialog;
 /// Coordinate System Manager (GEOCRS) and the drawing CRS per tab.
 mod geo_crs;
+/// Map providers (GEOMAP) and the background map per drawing.
+mod geo_map;
 #[cfg(test)]
 mod qselect_tests;
 mod quick_calc;
@@ -3336,6 +3338,8 @@ pub enum ModalKind {
     Purge,
     /// Coordinate System Manager (GEOCRS).
     GeoCrs,
+    /// Map Providers (GEOMAP).
+    GeoMap,
     DrawingProperties,
     SelectSimilarSettings,
     BlockSaveAs,
@@ -4124,6 +4128,7 @@ pub enum Message {
     Rename(crate::ui::window::rename::RenameMsg),
     Purge(crate::ui::window::purge::PurgeMsg),
     GeoCrs(crate::ui::window::geo_crs::GeoCrsMsg),
+    GeoMap(crate::ui::window::geo_map::GeoMapMsg),
     DwgProps(crate::ui::window::drawing_properties::DwgPropsMsg),
     /// Select Similar settings: flip one SELECTSIMILARMODE bit.
     SelectSimilarSettingsToggle(u16),
