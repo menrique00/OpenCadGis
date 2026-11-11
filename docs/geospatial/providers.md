@@ -80,17 +80,35 @@ Un proveedor XYZ puede llevar una clave (`ProviderConfig::api_key`), que se
 envía como parámetro `api_key=` en cada petición de tesela
 (`?api_key=…` o `&api_key=…`, codificada).
 
-- **Dónde se guarda**: en el archivo del usuario
-  `<config>/OpenCADStudio/geo_map_keys.json`
-  (en Windows `%APPDATA%\OpenCADStudio\geo_map_keys.json`):
+La clave se toma de tres fuentes; cada una sustituye a la anterior:
 
-  ```json
-  { "carto.voyager": "<clave>" }
-  ```
+| Fuente | Cuándo se lee | Uso |
+|---|---|---|
+| 1. **Compilada en el programa**: variable `OCS_CARTO_API_KEY` del entorno de compilación (`option_env!`) | Al compilar | **Funciona en cualquier equipo** sin configurar nada: el ejecutable ya la lleva |
+| 2. Variable `OCS_CARTO_API_KEY` al ejecutar | Al arrancar | Cambiar la clave sin recompilar (escritorio) |
+| 3. Archivo del usuario `<config>/OpenCADStudio/geo_map_keys.json` (Windows: `%APPDATA%\OpenCADStudio\geo_map_keys.json`), `{ "carto.voyager": "<clave>" }` | Al arrancar | Clave propia de un usuario |
+
+**Compilar con la clave.** Para que la clave no entre en el repositorio, se
+pone en un `.cargo/config.toml` **fuera** de él. Cargo también lee la
+configuración de las carpetas superiores. En este equipo está en
+`C:\dev\OpenCadGis\.cargo\config.toml`:
+
+```toml
+[env]
+OCS_CARTO_API_KEY = "<clave>"
+```
+
+También vale definir la variable antes de `cargo build`, por ejemplo en
+la integración continua como secreto. Sin la variable, el programa compila
+igual y CARTO funciona sin clave.
 
 - **Dónde no se guarda**: ni en el código ni en el repositorio, ni en el
   dibujo (DWG/DXF) ni en la clave de la caché de teselas (que usa la URL sin
   clave). Así no se publica al compartir un dibujo o el código.
+- **Atención**: una clave compilada viaja dentro del ejecutable y quien lo
+  tenga puede extraerla. Es lo normal en una clave de cliente de mapas base.
+  Conviene que sea una clave de solo lectura, restringida en el panel de
+  CARTO, y no una clave con permisos de administración.
 - Sin archivo de claves, el proveedor funciona igual si el servicio no exige
   clave (los mapas base públicos de CARTO no la exigen).
 

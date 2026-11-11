@@ -49,8 +49,9 @@ DXF) y se recupera al abrirlo.
 
 ### Clave de acceso de un servicio
 
-Si un servicio XYZ necesita clave (por ejemplo CARTO), guárdela en
-`%APPDATA%\OpenCADStudio\geo_map_keys.json` (Windows):
+La clave de **CARTO viene incluida en el programa**: no hay que configurar
+nada. Para usar otra clave, o la de otro servicio XYZ, guárdela en
+`%APPDATA%\OpenCADStudio\geo_map_keys.json` (Windows), que tiene prioridad:
 
 ```json
 { "carto.voyager": "su_clave" }
@@ -58,7 +59,8 @@ Si un servicio XYZ necesita clave (por ejemplo CARTO), guárdela en
 
 La clave se envía con cada petición de tesela. **No se guarda en el
 dibujo**, así que puede compartir sus archivos sin compartir la clave.
-Reinicie la aplicación después de cambiar el archivo.
+Reinicie la aplicación después de cambiar el archivo. Los detalles están en
+[providers.md](providers.md).
 
 ## 3. Sistemas de coordenadas
 

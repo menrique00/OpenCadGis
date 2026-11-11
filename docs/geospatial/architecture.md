@@ -83,7 +83,7 @@ plataforma) y sus pruebas se ejecutan sin compilar la aplicación.
 | Atributos SIG | XDATA `OCS_GIS` de cada entidad importada | ver [gis.md](gis.md) |
 | CRS personalizados | Configuración del usuario y, si se usan, en el dibujo | JSON |
 | Proveedores propios | `<config>/OpenCADStudio/geo_map_providers.json` | JSON |
-| Claves de acceso | `<config>/OpenCADStudio/geo_map_keys.json` (nunca en el dibujo ni en el repositorio) | JSON |
+| Claves de acceso | Compiladas desde el entorno de compilación (`OCS_CARTO_API_KEY`); se pueden sustituir con la variable al ejecutar o con `<config>/OpenCADStudio/geo_map_keys.json`. Nunca en el dibujo ni en el repositorio | — / JSON |
 | Teselas | Caché SQLite en el directorio de caché del usuario | ver [cache.md](cache.md) |
 
 Un dibujo sin datos geoespaciales se guarda exactamente como antes (sin

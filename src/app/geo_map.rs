@@ -8,8 +8,10 @@
 //!   `GEOMAP ON | OFF | TOGGLE` switches it, starting on the default map
 //!   ([`DEFAULT_PROVIDER`], CARTO Voyager) when none was chosen;
 //!   `GEOMAP ?` reports.
-//! * Access keys of providers that use one live in `geo_map_keys.json` in
-//!   the user's config directory, never in the drawing.
+//! * Access keys ([`read_keys`]): compiled into the program from the build
+//!   environment (`OCS_CARTO_API_KEY`), overridable by the same variable at
+//!   run time and by `geo_map_keys.json` in the user's config directory.
+//!   Never in the source, the repository or the drawing.
 //!
 //! Service descriptions and tiles are fetched in the background
 //! (`io::map_tiles`); the rules (URLs, grids, attribution, validation) are
@@ -164,18 +166,44 @@ impl MapState {
     }
 }
 
-/// The user's provider access keys (empty on the web and in tests).
+/// Access keys of built-in providers: (provider id, environment variable).
+///
+/// The variable is read **when the program is compiled** (`option_env!`), so
+/// a build made with it set carries the key and works on any computer, with
+/// nothing to configure there. The key stays out of the source and the
+/// repository: set it in the build environment, e.g. in a `.cargo/config.toml`
+/// outside the repository (`[env] OCS_CARTO_API_KEY = "…"`). The same variable
+/// set when the program runs overrides the compiled one (desktop).
+const BUILTIN_KEYS: &[(&str, &str, Option<&str>)] =
+    &[("carto.voyager", "OCS_CARTO_API_KEY", option_env!("OCS_CARTO_API_KEY"))];
+
+/// Provider access keys, later sources winning: compiled into the program,
+/// the environment variable at run time, then the user's `geo_map_keys.json`.
 fn read_keys() -> FxHashMap<String, String> {
+    let mut keys = FxHashMap::default();
+    for (id, var, compiled) in BUILTIN_KEYS {
+        #[cfg(not(target_arch = "wasm32"))]
+        let runtime = std::env::var(var).ok();
+        #[cfg(target_arch = "wasm32")]
+        let runtime: Option<String> = {
+            let _ = var;
+            None
+        };
+        let usable = |k: &String| !k.trim().is_empty();
+        if let Some(k) = runtime.filter(usable).or(compiled.map(str::to_string).filter(usable)) {
+            keys.insert(id.to_string(), k.trim().to_string());
+        }
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(path) = crate::config::config_dir().map(|d| d.join(KEYS_FILE)) {
         if let Ok(json) = std::fs::read_to_string(&path) {
-            match serde_json::from_str(&json) {
-                Ok(keys) => return keys,
+            match serde_json::from_str::<FxHashMap<String, String>>(&json) {
+                Ok(user) => keys.extend(user.into_iter().filter(|(_, k)| !k.trim().is_empty())),
                 Err(e) => log::warn!("ignoring {}: {e}", path.display()),
             }
         }
     }
-    FxHashMap::default()
+    keys
 }
 
 fn parse_number(s: &str) -> Option<f64> {
@@ -746,6 +774,22 @@ mod tests {
 
     fn dialog(app: &OpenCADStudio) -> &State {
         app.geo.map.dialog.as_ref().expect("GEOMAP dialog open")
+    }
+
+    #[test]
+    fn carto_key_sources_and_precedence() {
+        // Tests read no user file (temporary config dir); the variable set
+        // at run time wins over the compiled key.
+        let saved = std::env::var("OCS_CARTO_API_KEY").ok();
+        std::env::set_var("OCS_CARTO_API_KEY", " k-run ");
+        assert_eq!(read_keys().get("carto.voyager").map(String::as_str), Some("k-run"));
+        std::env::set_var("OCS_CARTO_API_KEY", "");
+        let compiled = option_env!("OCS_CARTO_API_KEY").map(str::trim).filter(|k| !k.is_empty());
+        assert_eq!(read_keys().get("carto.voyager").map(String::as_str), compiled);
+        match saved {
+            Some(v) => std::env::set_var("OCS_CARTO_API_KEY", v),
+            None => std::env::remove_var("OCS_CARTO_API_KEY"),
+        }
     }
 
     #[test]
