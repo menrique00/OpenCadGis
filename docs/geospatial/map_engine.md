@@ -94,6 +94,23 @@ continente o lejos del meridiano central, donde se usa el máximo de 16×16.
 | Caché de fotograma | `render_signature` incluye la lista de teselas: una tesela nueva fuerza el redibujado |
 | Sin datos (relleno de ESRI) | Detección del relleno «Map data not yet available»; la capa se limita al último nivel con datos y lo amplía (*over-zoom*) |
 
+### Medición de la Fase 8
+
+Pruebas `app::geo_map_engine` (red simulada; descarga, decodificación y
+malla reales en el hilo de prueba):
+
+| Comprobación | Resultado |
+|---|---|
+| **Niveles de zoom**: vistas de 80 m a 320 km sobre Boca del Río | Siempre entre 1 y 64 teselas; el nivel nunca se afina al alejar; ≤ 96 peticiones por vista (vista + anillo de precarga); el punto CAD del centro siempre bajo una tesela |
+| **Desplazamiento continuo**: 30 km al este en pasos de 150 m y vuelta (401 pasos) | 2,2 ms por paso (planificar, pedir, recibir, publicar); como máximo 24 teselas dibujadas a la vez; nunca más de 384 decodificadas (≈ 100 MB de CPU); ninguna tesela pedida dos veces a la ida; el mapa siempre bajo el punto CAD del centro |
+| **Solicitudes**: 1233 teselas distintas, 2094 peticiones | La vuelta vuelve a pedir las teselas desalojadas de la caché de memoria; en la aplicación esas peticiones las sirve la **caché en disco** sin red (ver [cache.md](cache.md)) |
+| **Volver a una vista** reciente | 0 peticiones (memoria) |
+
+**GPU**: solo se suben las teselas visibles, como máximo 64 + 24 de relleno,
+de 256 × 256 RGBA (≈ 256 KB cada una): **≤ 23 MB de textura** por viewport.
+Las texturas que dejan de verse se liberan en la subida siguiente. El uso
+real de la GPU no se puede medir en una prueba automática sin ventana.
+
 ## 6. Prueba funcional (requisito 3.5)
 
 Ejecutada en la aplicación real (ventana, GPU AMD con DX12, red real) y
@@ -151,7 +168,7 @@ relleno gris con HTTP 200. Ahora se detecta y se amplía el nivel 19.
 - El límite por falta de datos es por capa, no por zona: tras encontrar el
   relleno en una zona, la capa no pide niveles más finos en ninguna otra
   hasta que se reconstruye (cambio de proveedor o CRS).
-- Sin caché en disco ni modo sin conexión (Fase 4); sin transparencia del
-  mapa configurable (Fase 7).
+- La memoria de CPU por dibujo con mapa es fija (hasta 384 teselas, unos
+  100 MB); no se adapta a la memoria del equipo.
 - El mapa no sale en impresión/PDF.
 - La versión web (wasm) no se ha probado en este equipo.

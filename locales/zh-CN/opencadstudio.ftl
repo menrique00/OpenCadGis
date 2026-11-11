@@ -9390,6 +9390,8 @@ geo-ribbon =
     .area =
         Geodetic
         Area
+    .carto-voyager = Carto Voyager
+    .esri-topo = Esri Topo
 geo-panel =
     .title = Geospatial
     .tab-layers = Layers

@@ -4,7 +4,12 @@
 //! * `GEOMAP` opens the dialog (`ui::window::geo_map`).
 //! * `GEOMAP AERIAL | ROAD | TOPO | HILLSHADE` picks the built-in ESRI map of
 //!   that style and turns the background on; `GEOMAP <provider id>` picks
-//!   any provider; `GEOMAP ON | OFF` toggles; `GEOMAP ?` reports.
+//!   any provider (`carto.voyager`, `esri.world_topo_map`, …);
+//!   `GEOMAP ON | OFF | TOGGLE` switches it, starting on the default map
+//!   ([`DEFAULT_PROVIDER`], CARTO Voyager) when none was chosen;
+//!   `GEOMAP ?` reports.
+//! * Access keys of providers that use one live in `geo_map_keys.json` in
+//!   the user's config directory, never in the drawing.
 //!
 //! Service descriptions and tiles are fetched in the background
 //! (`io::map_tiles`); the rules (URLs, grids, attribution, validation) are
@@ -17,7 +22,7 @@ use super::{Message, ModalKind, OpenCADStudio};
 use crate::ui::window::geo_map::{GeoMapMsg, KindChoice, Note, ProviderRow, State};
 use iced::Task;
 use ocs_geo::crs::Transformer;
-use ocs_geo::providers::{esri_defaults, validate_tile, MapStyle, Provider, ProviderConfig, ProviderKind};
+use ocs_geo::providers::{builtin_providers, validate_tile, MapStyle, Provider, ProviderConfig, ProviderKind, DEFAULT_PROVIDER};
 use ocs_geo::tiles::TileId;
 use rustc_hash::FxHashMap;
 
@@ -27,6 +32,9 @@ inventory::submit!(crate::command::CommandRegistration {
 
 /// The user's custom providers, under the config directory.
 const CUSTOM_FILE: &str = "geo_map_providers.json";
+/// Access keys per provider id (`{"carto.voyager": "…"}`), under the config
+/// directory. Kept apart from drawings, the repository and the tile cache.
+const KEYS_FILE: &str = "geo_map_keys.json";
 const DEFAULT_TEST_LEVEL: &str = "16";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,8 +55,15 @@ pub(crate) struct MapState {
 
 impl Default for MapState {
     fn default() -> Self {
-        let mut providers: Vec<Provider> = esri_defaults()
+        let keys = read_keys();
+        let mut providers: Vec<Provider> = builtin_providers()
             .into_iter()
+            .map(|mut c| {
+                if let Some(k) = keys.get(&c.id) {
+                    c.api_key = Some(k.clone());
+                }
+                c
+            })
             .filter_map(|c| Provider::new(c).ok())
             .collect();
         #[cfg(not(target_arch = "wasm32"))]
@@ -149,6 +164,20 @@ impl MapState {
     }
 }
 
+/// The user's provider access keys (empty on the web and in tests).
+fn read_keys() -> FxHashMap<String, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(path) = crate::config::config_dir().map(|d| d.join(KEYS_FILE)) {
+        if let Ok(json) = std::fs::read_to_string(&path) {
+            match serde_json::from_str(&json) {
+                Ok(keys) => return keys,
+                Err(e) => log::warn!("ignoring {}: {e}", path.display()),
+            }
+        }
+    }
+    FxHashMap::default()
+}
+
 fn parse_number(s: &str) -> Option<f64> {
     s.trim().replace(',', ".").parse().ok()
 }
@@ -240,7 +269,7 @@ impl OpenCADStudio {
                     self.set_map(i, None, false);
                     self.command_line.push_info(&crate::tr!("geo-map", "cmd-off"));
                 } else {
-                    let id = provider.unwrap_or_else(|| "esri.world_imagery".to_string());
+                    let id = provider.unwrap_or_else(|| DEFAULT_PROVIDER.to_string());
                     self.set_map(i, Some(id.clone()), true);
                     self.report_map_on(i, &id);
                 }
@@ -270,7 +299,7 @@ impl OpenCADStudio {
             "ON" => {
                 let (provider, _) = self.map_setting(i);
                 // ON with no provider yet starts on aerial imagery, as Civil 3D does.
-                let id = provider.unwrap_or_else(|| "esri.world_imagery".to_string());
+                let id = provider.unwrap_or_else(|| DEFAULT_PROVIDER.to_string());
                 self.set_map(i, Some(id.clone()), true);
                 self.report_map_on(i, &id);
             }
@@ -497,6 +526,7 @@ impl OpenCADStudio {
                         attribution: None,
                         max_level: None,
                         builtin: false,
+                        api_key: None,
                     })
                     .map_err(|e| e.to_string())
                 };
@@ -743,6 +773,8 @@ mod tests {
         assert_eq!(app.map_setting(app.active_tab), (Some("esri.world_street_map".into()), false));
         let _ = app.dispatch_command("GEOMAP ON");
         assert!(app.map_setting(app.active_tab).1);
+        let _ = app.dispatch_command("GEOMAP carto.voyager");
+        assert_eq!(app.map_setting(app.active_tab).0.as_deref(), Some("carto.voyager"));
         let _ = app.dispatch_command("GEOMAP esri.world_hillshade");
         assert_eq!(app.map_setting(app.active_tab).0.as_deref(), Some("esri.world_hillshade"));
         let _ = app.dispatch_command("GEOMAP nonsense");

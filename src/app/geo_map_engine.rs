@@ -872,9 +872,119 @@ mod tests {
         let _ = app.dispatch_command("GEOMAP TRANSPARENCY 75");
         assert!((app.geo_project(app.active_tab).map_opacity - 0.25).abs() < 1e-9);
         let _ = app.dispatch_command("GEOMAP TOGGLE");
-        assert!(app.geo.map.engine.layers.get(&tab_id(&app)).is_none() || app.geo_map_wants_tick());
+        assert!(!app.geo.map.engine.layers.contains_key(&tab_id(&app)) || app.geo_map_wants_tick());
         let _ = app.dispatch_command("GEOMAP REFRESH");
-        assert!(app.command_line.last_error.as_deref().map_or(true, |e| !e.contains("Unknown command")));
+        assert!(app.command_line.last_error.as_deref().is_none_or(|e| !e.contains("Unknown command")));
+    }
+
+    // ── Phase 8 validation: zoom levels, continuous panning, limits ──────
+
+    /// Ticks and answers every request until nothing is in flight; returns
+    /// the tiles requested (= downloads a real session would make).
+    fn settle(app: &mut OpenCADStudio) -> Vec<TileId> {
+        let mut requested = Vec::new();
+        for _ in 0..200 {
+            let _ = app.on_geo_map_tick();
+            let pending: Vec<TileId> = app.geo.map.engine.layers[&tab_id(app)].in_flight.iter().copied().collect();
+            if pending.is_empty() {
+                break;
+            }
+            for t in pending {
+                requested.push(t);
+                deliver(app, t);
+            }
+        }
+        requested
+    }
+
+    /// The published tiles that cover drawing point `p`.
+    fn tiles_over(app: &OpenCADStudio, p: (f64, f64)) -> Vec<String> {
+        let x = |c: [f32; 3], l: [f32; 3]| (c[0] as f64 + l[0] as f64, c[1] as f64 + l[1] as f64);
+        app.tabs[app.active_tab]
+            .scene
+            .map_tiles
+            .iter()
+            .filter(|m| {
+                let (x0, y0) = x(m.corners[0], m.corners_low[0]);
+                let (x2, y2) = x(m.corners[2], m.corners_low[2]);
+                x0.min(x2) <= p.0 && p.0 <= x0.max(x2) && y0.min(y2) <= p.1 && p.1 <= y0.max(y2)
+            })
+            .map(|m| m.file_path.clone())
+            .collect()
+    }
+
+    #[test]
+    fn every_zoom_level_plans_a_bounded_view_that_covers_the_drawing() {
+        let mut app = boca_scenario();
+        let mut last_level = u32::MAX;
+        // From a 80 m street view to a 320 km regional view.
+        for hw in [40.0, 150.0, 600.0, 2_500.0, 10_000.0, 40_000.0, 160_000.0] {
+            set_view(&mut app, BOCA_UTM, hw, hw * 0.6);
+            let requested = settle(&mut app);
+            let layer = &app.geo.map.engine.layers[&tab_id(&app)];
+            assert!(!layer.wanted.is_empty() && layer.wanted.len() <= MAX_TILES, "{hw}: {} tiles", layer.wanted.len());
+            let level = layer.wanted.iter().map(|t| t.level).max().unwrap();
+            assert!(level <= last_level, "zooming out never asks finer tiles ({hw} m: {level} after {last_level})");
+            last_level = level;
+            assert!(requested.len() <= MAX_TILES + MAX_PREFETCH, "{hw}: {} requests", requested.len());
+            // The CAD point under the view centre is under a map tile.
+            assert!(!tiles_over(&app, BOCA_UTM).is_empty(), "{hw}: Boca del Río not covered");
+        }
+        assert!(last_level <= 10, "the regional view uses coarse tiles ({last_level})");
+    }
+
+    #[test]
+    fn continuous_panning_downloads_each_tile_once_and_keeps_memory_bounded() {
+        let mut app = boca_scenario();
+        let mut seen = FxHashSet::default();
+        let mut total = 0usize;
+        let mut ticks = std::time::Duration::ZERO;
+        let mut published_max = 0usize;
+        // 30 km eastwards in 150 m steps, then back the same way.
+        let steps: Vec<f64> = (0..=200).chain((0..200).rev()).map(|k| k as f64 * 150.0).collect();
+        for (n, dx) in steps.iter().enumerate() {
+            set_view(&mut app, (BOCA_UTM.0 + dx, BOCA_UTM.1), 300.0, 180.0);
+            let t0 = std::time::Instant::now();
+            let requested = settle(&mut app);
+            ticks += t0.elapsed();
+            total += requested.len();
+            for t in requested {
+                // Re-requesting is allowed only after the tile was evicted.
+                if !seen.insert(t) {
+                    assert!(n > 200, "tile {t:?} downloaded twice while panning out");
+                }
+            }
+            let layer = &app.geo.map.engine.layers[&tab_id(&app)];
+            let ready = layer.tiles.values().filter(|s| matches!(s, Slot::Ready { .. })).count();
+            assert!(ready <= CACHE_LIMIT, "{ready} decoded tiles kept");
+            let published = app.tabs[app.active_tab].scene.map_tiles.len();
+            assert!(published <= MAX_TILES + MAX_FALLBACK, "{published} tiles drawn");
+            published_max = published_max.max(published);
+            // The map stays under the CAD point at the view centre.
+            assert!(!tiles_over(&app, (BOCA_UTM.0 + dx, BOCA_UTM.1)).is_empty(), "step {n}");
+        }
+        // The way back is served from memory, except tiles evicted on the way out.
+        let unique = seen.len();
+        assert!(unique > CACHE_LIMIT, "the walk must exceed the memory cache ({unique})");
+        assert!(total < unique * 2, "{total} requests for {unique} tiles");
+        let per_step = ticks / steps.len() as u32;
+        eprintln!(
+            "pan: {} steps, {unique} distinct tiles, {total} requests, ≤ {published_max} drawn, ≤ {CACHE_LIMIT} decoded (~{} MB), {per_step:?} per step",
+            steps.len(),
+            CACHE_LIMIT * 256 * 256 * 4 / 1_000_000
+        );
+        assert!(per_step < std::time::Duration::from_millis(250), "{per_step:?} per pan step");
+    }
+
+    #[test]
+    fn revisiting_a_view_needs_no_new_requests() {
+        let mut app = boca_scenario();
+        let first = settle(&mut app);
+        assert!(!first.is_empty());
+        set_view(&mut app, (BOCA_UTM.0 + 3_000.0, BOCA_UTM.1), 300.0, 180.0);
+        let _ = settle(&mut app);
+        set_view(&mut app, BOCA_UTM, 300.0, 180.0);
+        assert!(settle(&mut app).is_empty(), "the first view is still in memory");
     }
 
     #[test]

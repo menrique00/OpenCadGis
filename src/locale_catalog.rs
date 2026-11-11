@@ -3,6 +3,8 @@
 
 pub(super) fn message_attribute(source: &str) -> Option<(&'static str, &'static str)> {
     match source {
+        "Carto Voyager" => Some(("geo-ribbon", "carto-voyager")),
+        "Esri Topo" => Some(("geo-ribbon", "esri-topo")),
         "Geospatial" => Some(("geo-ribbon", "tab")),
         "Map\nProviders" => Some(("geo-ribbon", "map-providers")),
         "Map\nType" => Some(("geo-ribbon", "map-type")),

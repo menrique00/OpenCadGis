@@ -93,6 +93,37 @@ pub struct ProviderConfig {
     /// Built-in providers cannot be removed or edited.
     #[serde(default)]
     pub builtin: bool,
+    /// XYZ only: access key sent as `api_key=` with every tile request.
+    /// Never stored in the drawing or in the tile cache key; the host keeps
+    /// it in the user's settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+}
+
+/// Provider a drawing shows when the map is turned on before one is chosen.
+pub const DEFAULT_PROVIDER: &str = "carto.voyager";
+
+/// Every built-in provider: the ESRI basemaps, then CARTO.
+pub fn builtin_providers() -> Vec<ProviderConfig> {
+    let mut all = esri_defaults();
+    all.extend(carto_defaults());
+    all
+}
+
+/// CARTO basemaps (XYZ on Web Mercator). Their terms require the
+/// OpenStreetMap and CARTO attribution.
+pub fn carto_defaults() -> Vec<ProviderConfig> {
+    vec![ProviderConfig {
+        id: "carto.voyager".into(),
+        name: "CARTO Voyager".into(),
+        kind: ProviderKind::Xyz,
+        url: "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png".into(),
+        style: MapStyle::Road,
+        attribution: Some("© OpenStreetMap contributors © CARTO".into()),
+        max_level: Some(20),
+        builtin: true,
+        api_key: None,
+    }]
 }
 
 /// ArcGIS Online basemaps named by the specification. Public services;
@@ -107,6 +138,7 @@ pub fn esri_defaults() -> Vec<ProviderConfig> {
         attribution: None,
         max_level: None,
         builtin: true,
+        api_key: None,
     };
     vec![
         esri("world_imagery", "ESRI World Imagery", "World_Imagery", MapStyle::Aerial),
@@ -271,7 +303,7 @@ impl Provider {
                 let base = arcgis::service_url(&self.config.url)?;
                 Ok(format!("{base}/tile/{}/{}/{}", tile.level, tile.row, tile.col))
             }
-            ProviderKind::Xyz => Ok(xyz::tile_url(&self.config.url, tile)),
+            ProviderKind::Xyz => Ok(xyz::tile_url(&self.config.url, tile, self.config.api_key.as_deref())),
             kind => Err(ProviderError::Unsupported(kind)),
         }
     }

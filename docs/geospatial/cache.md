@@ -118,6 +118,15 @@ Río, EPSG:32614, World Imagery, 600 m):
 En la sesión 3 el mapa se mostró completo sin ninguna petición de red, con la
 descripción del servicio leída de la caché.
 
+### Comportamiento medido en la Fase 8
+
+En el recorrido de 30 km de ida y vuelta de la validación del motor (ver
+[map_engine.md](map_engine.md)), la caché de memoria (384 teselas, LRU)
+desaloja las teselas lejanas a la ida. A la vuelta se piden de nuevo 861
+teselas, que en la aplicación salen del **disco**: con la caché en disco
+llena, el recorrido completo se hace **sin red**. Una vista reciente se
+sirve desde memoria sin ninguna petición.
+
 ## 7. Dependencias
 
 | Crate | Licencia | Plataforma | Motivo |

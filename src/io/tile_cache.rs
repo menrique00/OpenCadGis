@@ -181,7 +181,7 @@ impl TileStore {
                 return;
             }
         }
-        if self.writes.fetch_add(1, Ordering::Relaxed) % LIMIT_CHECK_EVERY == 0 {
+        if self.writes.fetch_add(1, Ordering::Relaxed).is_multiple_of(LIMIT_CHECK_EVERY) {
             self.enforce_limit(max_bytes, now_secs());
         }
     }

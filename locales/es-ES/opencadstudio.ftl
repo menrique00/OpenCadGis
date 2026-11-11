@@ -9417,6 +9417,8 @@ geo-ribbon =
     .area =
         Área
         geodésica
+    .carto-voyager = Carto Voyager
+    .esri-topo = Esri Topo
 geo-panel =
     .title = Geoespacial
     .tab-layers = Capas

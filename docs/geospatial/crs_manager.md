@@ -127,6 +127,24 @@ Valores de referencia (Boca del Río, Veracruz, −96,14°, 19,13°):
 
 Error de ida y vuelta medido: < 1e-14° y < 1e-9 m.
 
+### Validación frente a PROJ (Fase 8)
+
+`crates/ocs_geo/tests/validation_crs.rs` compara ocs_geo con **PROJ 9.5.1**
+(a través de pyproj), una implementación independiente. Los valores de
+referencia están en `tests/fixtures/proj_reference.csv` y se regeneran con
+`tests/fixtures/make_proj_reference.py`. Usan la misma definición PROJ.4 del
+catálogo, así que miden la implementación y no la elección de datum.
+
+| Comprobación | Puntos | Resultado |
+|---|---|---|
+| WGS 84 → cada sistema proyectado del catálogo (5 puntos en su área de uso EPSG) y las **120 zonas UTM** (norte y sur; 0,5°–83,5° N y 0,5°–79,5° S; meridiano central y ±2,9°) | 1485 puntos, 126 sistemas | error máximo **5·10⁻⁷ m** (directa) y **1,4·10⁻¹¹°** (inversa); tolerancia 1 mm / 10⁻⁸° |
+| 4326 ↔ 3857 en valores exactos (ecuador, ±180°, límite de 85,0511°) | 5 | < 1 µm |
+| 100 idas y vueltas seguidas (UTM de la zona y 3857) en una malla mundial de 4° × 6° | 2 600 | deriva < 10⁻⁹° |
+| Zona detectada: meridiano central a ≤ 3°, hemisferio correcto (ecuador = norte), E y N dentro del rango UTM | 520 | ✅ |
+
+Las excepciones de Noruega y Svalbard, los bordes de zona y la entrada no
+válida están cubiertos por las pruebas unitarias de `crs::utm`.
+
 ## 6. Herramienta de prueba manual
 
 ```bash
@@ -223,6 +241,6 @@ Dependencias transitivas nuevas en `Cargo.lock`: `proj4rs-geodesic` 0.2.0
 - Compilación para wasm32 **no verificada** todavía (el target no está
   instalado en el equipo de desarrollo); el crate no tiene código específico
   de plataforma.
-- Desde la Fase 5 la asignación se guarda en el propio dibujo (XRECORD
-  `OCS_GEOSPATIAL`, ver `project.md`). La pestaña GEOSPATIAL de la cinta
-  llega en la Fase 7; de momento se abre con el comando GEOCRS.
+- La asignación se guarda en el propio dibujo (XRECORD `OCS_GEOSPATIAL`, ver
+  [project.md](project.md)). El diálogo se abre con GEOCRS o desde la pestaña
+  *Geospatial* de la cinta (ver [ui.md](ui.md)).

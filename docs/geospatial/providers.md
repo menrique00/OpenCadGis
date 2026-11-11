@@ -1,12 +1,14 @@
-# Proveedores cartográficos (Fase 2)
+# Proveedores cartográficos
 
-Integración de servicios de mapas teselados, empezando por los mapas base de
-ESRI ArcGIS Online. El motor está en `crates/ocs_geo` (módulos `tiles` y
-`providers`); la red y la interfaz, en la aplicación.
+Servicios de mapas teselados: los mapas base de ESRI ArcGIS Online y CARTO
+Voyager, más los servicios que añada el usuario. Las reglas están en
+`crates/ocs_geo` (módulos `tiles` y `providers`); la red y la interfaz, en la
+aplicación. Creado en la Fase 2 y actualizado en la Fase 8 (CARTO Voyager,
+mapa por defecto, claves de acceso).
 
-> El **dibujo del mapa en el viewport** es la Fase 3 (motor de mapas WGPU).
-> En esta fase se eligen, se leen y se comprueban los servicios, y se
-> descargan teselas de prueba.
+> Ver también: [architecture.md](architecture.md) (visión general),
+> [map_engine.md](map_engine.md) (dibujo en el viewport) y
+> [cache.md](cache.md) (caché).
 
 ## 1. Arquitectura
 
@@ -53,12 +55,44 @@ pruebas con rejillas no Mercator).
 
 ## 3. Servicios integrados
 
-| Id | Servicio | Estilo |
-|---|---|---|
-| `esri.world_imagery` | World Imagery | Aéreo |
-| `esri.world_street_map` | World Street Map | Calles |
-| `esri.world_topo_map` | World Topographic Map | Topográfico |
-| `esri.world_hillshade` | Elevation/World_Hillshade | Sombreado |
+| Id | Servicio | Tipo | Estilo |
+|---|---|---|---|
+| `carto.voyager` | **CARTO Voyager** — *mapa por defecto* | XYZ | Calles |
+| `esri.world_imagery` | World Imagery | ArcGIS MapServer | Aéreo |
+| `esri.world_street_map` | World Street Map | ArcGIS MapServer | Calles |
+| `esri.world_topo_map` | World Topographic Map (**Esri Topo**) | ArcGIS MapServer | Topográfico |
+| `esri.world_hillshade` | Elevation/World_Hillshade | ArcGIS MapServer | Sombreado |
+
+`ocs_geo::providers::builtin_providers()` los devuelve todos (primero ESRI,
+después CARTO). El **mapa por defecto** es `DEFAULT_PROVIDER`
+(`carto.voyager`): es el que se activa con `GEOMAP ON` o `GEOMAP TOGGLE`
+cuando el dibujo aún no tiene mapa elegido, y el primero del desplegable
+*Tipo de mapa* de la cinta.
+
+**CARTO Voyager**: plantilla
+`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png`,
+rejilla Web Mercator estándar, niveles 0–20, PNG de 256 px, atribución
+«© OpenStreetMap contributors © CARTO».
+
+### Claves de acceso
+
+Un proveedor XYZ puede llevar una clave (`ProviderConfig::api_key`), que se
+envía como parámetro `api_key=` en cada petición de tesela
+(`?api_key=…` o `&api_key=…`, codificada).
+
+- **Dónde se guarda**: en el archivo del usuario
+  `<config>/OpenCADStudio/geo_map_keys.json`
+  (en Windows `%APPDATA%\OpenCADStudio\geo_map_keys.json`):
+
+  ```json
+  { "carto.voyager": "<clave>" }
+  ```
+
+- **Dónde no se guarda**: ni en el código ni en el repositorio, ni en el
+  dibujo (DWG/DXF) ni en la clave de la caché de teselas (que usa la URL sin
+  clave). Así no se publica al compartir un dibujo o el código.
+- Sin archivo de claves, el proveedor funciona igual si el servicio no exige
+  clave (los mapas base públicos de CARTO no la exigen).
 
 Metadatos reales leídos el 2026-11-09 (copias recortadas a los campos técnicos
 en `crates/ocs_geo/tests/fixtures/`):
@@ -91,8 +125,10 @@ Un MapServer sin caché de teselas (solo exportación dinámica) se rechaza con
 |---|---|
 | `GEOMAP` | Abre **Proveedores cartográficos** |
 | `GEOMAP AERIAL` · `ROAD` · `TOPO` · `HILLSHADE` | Elige el mapa ESRI de ese estilo y lo activa |
-| `GEOMAP <id>` | Elige cualquier proveedor (p. ej. `user.mi_servidor`) |
-| `GEOMAP ON` / `OFF` | Activa o desactiva el mapa (ON sin proveedor = aéreo) |
+| `GEOMAP <id>` | Elige cualquier proveedor (`carto.voyager`, `esri.world_topo_map`, `user.mi_servidor`…) |
+| `GEOMAP ON` / `OFF` / `TOGGLE` | Activa o desactiva el mapa (sin proveedor elegido: **CARTO Voyager**) |
+| `GEOMAP REFRESH` | Recarga las teselas de la vista |
+| `GEOMAP OPACITY n` / `TRANSPARENCY n` | Opacidad del mapa, 0–100 % |
 | `GEOMAP ?` | Informa del mapa del dibujo |
 
 Avisa si el dibujo aún no tiene CRS (`GEOCRS`).
@@ -113,19 +149,21 @@ Avisa si el dibujo aún no tiene CRS (`GEOCRS`).
   valida y se guarda en `<config>/OpenCADStudio/geo_map_providers.json`.
   Los integrados no se pueden borrar.
 
-La elección (proveedor y activado/desactivado) es **por dibujo**, en el mismo
-almacén de sesión que el CRS. Se olvida al sustituir el documento y se
-guardará en el dibujo en la Fase 5.
+La elección (proveedor, activado/desactivado y opacidad) es **por dibujo** y
+se guarda en él (registro `OCS_GEOSPATIAL`, ver [project.md](project.md)).
 
 ## 6. Condiciones de uso
 
 - **Atribución**: cada servicio declara su texto (`copyrightText`); la
   aplicación lo expone (`Provider::attribution`) y la Fase 3 lo mostrará sobre
   el mapa mientras esté visible.
-- **Sin claves API**: los mapas base públicos no las necesitan. No se ha
-  añadido ninguna clave ni credencial. La autenticación (tokens de ArcGIS)
-  queda prevista como trabajo futuro: un servicio que la exige responde con
-  el error 499 *Token Required*, que se muestra al usuario.
+- **Claves**: los mapas base de ESRI no las necesitan; CARTO admite una
+  clave del usuario (ver «Claves de acceso»). Los tokens de ArcGIS siguen
+  sin implementarse: un servicio que los exige responde con el error 499
+  *Token Required*, que se muestra al usuario.
+- **CARTO**: los mapas base de CARTO exigen su atribución, y su uso
+  comercial o de alto volumen está sujeto a las condiciones de CARTO. Hay
+  que revisarlas para el uso concreto.
 - **Uso sin conexión**: los cuatro servicios declaran
   `exportTilesAllowed: false`. La caché de la Fase 4 debe limitarse a lo que
   permitan sus condiciones (caché de navegación con la caducidad que indica
@@ -143,7 +181,7 @@ guardará en el dibujo en la Fase 5.
 | Rejillas: Web Mercator, no Mercator, `tile_at`/`tile_extent`, cobertura de vista, bordes exactos, selección de nivel | `ocs_geo::tiles` | ✅ |
 | Lectura de los 4 metadatos reales, wkid 102100 → 3857, 24 niveles, atribución, `exportTilesAllowed` | `ocs_geo::providers` | ✅ |
 | URL de servicio (normalización), URL de tesela, documentos de error (499, 404), servicios sin caché, CRS desconocido | `ocs_geo::providers::arcgis` | ✅ |
-| Plantillas XYZ | `ocs_geo::providers::xyz` | ✅ |
+| Plantillas XYZ, clave `api_key`, CARTO Voyager integrado y por defecto | `ocs_geo::providers::xyz` | ✅ |
 | Validación de teselas por firma (JPEG/PNG/WebP, error JSON con HTTP 200) | `ocs_geo::providers` | ✅ |
 | **Conexión y descarga reales** de los 4 servicios (tesela 16/29218/15266 de Boca del Río) | `crates/ocs_geo/tests/live_esri.rs` (`--ignored`) | ✅ |
 | Comando GEOMAP, diálogo, llegada de metadatos y teselas, errores, proveedores personalizados | `app::geo_map` | ✅ |
@@ -157,14 +195,23 @@ cargo test --lib geo_
 Durante el desarrollo, las pruebas detectaron y se corrigió un error de
 redondeo: un área justo sobre los bordes de una tesela pedía las 4 vecinas.
 
-## 8. Limitaciones
+## 8. Ampliar con nuevos proveedores
 
-- Sin renderizado en el viewport (Fase 3), sin caché (Fase 4), sin
-  persistencia en el dibujo (Fase 5).
-- ESRI sirve imágenes de relleno («datos no disponibles») con HTTP 200 en
-  zonas o niveles sin datos; no se distinguen todavía de una tesela real.
-- Web: la descarga usa `fetch`; los servicios de ESRI permiten CORS
-  (`Access-Control-Allow-Origin: *`), pero los servicios personalizados
-  podrían no hacerlo.
-- La lectura de prueba en web y la compilación wasm32 no se han verificado en
-  este equipo (no está instalado el target).
+Añadir un servicio **no toca el núcleo CAD ni el motor de mapas**:
+
+- **Sin código**: diálogo *Proveedores de mapa* → *Servicio personalizado*
+  (ArcGIS MapServer o XYZ). Se guarda en `geo_map_providers.json`.
+- **Integrado**: una función más en `ocs_geo::providers` (como
+  `carto_defaults()`) añadida a `builtin_providers()`. El motor
+  (`app::geo_map_engine`) solo usa `Provider::grid()` y `Provider::tile_url()`.
+- **Un tipo nuevo** (WMTS, WMS…): implementar sus reglas en un módulo de
+  `ocs_geo::providers` (como `arcgis.rs` o `xyz.rs`) y añadir el caso en
+  `Provider::new`, `metadata_url`, `apply_metadata` y `tile_url`.
+
+## 9. Limitaciones
+
+- WMS, WMTS, ImageServer y VectorTileServer: declarados, sin implementar.
+- Tokens de ArcGIS: sin implementar.
+- Web: la descarga usa `fetch`; ESRI y CARTO permiten CORS, pero los
+  servicios personalizados podrían no hacerlo. La compilación wasm32 no se ha
+  verificado en este equipo (no está instalado el target).
