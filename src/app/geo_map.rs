@@ -192,7 +192,7 @@ impl OpenCADStudio {
         });
     }
 
-    fn provider_name(&self, id: &str) -> String {
+    pub(in crate::app) fn provider_name(&self, id: &str) -> String {
         self.geo
             .map
             .provider(id)
@@ -233,6 +233,39 @@ impl OpenCADStudio {
             "OFF" => {
                 self.set_map(i, None, false);
                 self.command_line.push_info(&crate::tr!("geo-map", "cmd-off"));
+            }
+            "TOGGLE" => {
+                let (provider, on) = self.map_setting(i);
+                if on {
+                    self.set_map(i, None, false);
+                    self.command_line.push_info(&crate::tr!("geo-map", "cmd-off"));
+                } else {
+                    let id = provider.unwrap_or_else(|| "esri.world_imagery".to_string());
+                    self.set_map(i, Some(id.clone()), true);
+                    self.report_map_on(i, &id);
+                }
+            }
+            "REFRESH" => {
+                // Drop the loaded tiles; the next tick plans and loads the
+                // view again (from the disk cache while still fresh).
+                self.reset_map_layers();
+                self.command_line.push_info(&crate::tr!("geo-map", "cmd-refresh"));
+            }
+            r if r.starts_with("OPACITY") || r.starts_with("TRANSPARENCY") => {
+                let value = rest.split_whitespace().nth(1).and_then(|v| v.replace(',', ".").trim_end_matches('%').parse::<f64>().ok());
+                match value {
+                    Some(v) if (0.0..=100.0).contains(&v) => {
+                        // OPACITY is the map's opacity; TRANSPARENCY its complement.
+                        let opacity = if r.starts_with("OPACITY") { v } else { 100.0 - v } / 100.0;
+                        self.update_geo_project(i, "GEOMAP", |p| p.map_opacity = opacity);
+                        self.command_line.push_info(&crate::tr!(
+                            "geo-map",
+                            "cmd-opacity",
+                            percent = format!("{:.0}", opacity * 100.0)
+                        ));
+                    }
+                    _ => self.command_line.push_error(&crate::tr!("geo-map", "cmd-opacity-usage")),
+                }
             }
             "ON" => {
                 let (provider, _) = self.map_setting(i);

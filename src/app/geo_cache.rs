@@ -32,7 +32,9 @@ impl OpenCADStudio {
         let sub = words.next().map(str::to_ascii_uppercase).unwrap_or_default();
         let arg = words.next().map(str::to_string);
         match sub.as_str() {
-            "" | "?" => self.report_geocache(),
+            // Bare GEOCACHE opens the panel's Cache tab; `?` reports here.
+            "" => self.open_geo_panel(crate::ui::window::geo_panel::Tab::Cache),
+            "?" => self.report_geocache(),
             "OFFLINE" => {
                 let settings = &mut self.geo.map.engine.settings;
                 settings.offline = match arg.as_deref().map(str::to_ascii_uppercase).as_deref() {
@@ -197,7 +199,7 @@ mod tests {
     #[test]
     fn report_and_errors() {
         let mut app = fresh();
-        let _ = app.dispatch_command("GEOCACHE");
+        let _ = app.dispatch_command("GEOCACHE ?");
         let h = app.command_line.history_plain_text();
         assert!(h.contains("MB"), "{h}");
         let _ = app.dispatch_command("GEOCACHE CLEAR nonsense.provider");

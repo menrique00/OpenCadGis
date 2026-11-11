@@ -235,13 +235,43 @@ impl OpenCADStudio {
         let cmd = cmd.trim();
         let (verb, rest) = cmd.split_once(char::is_whitespace).unwrap_or((cmd, ""));
         let args = words(rest);
-        match verb.to_ascii_uppercase().as_str() {
+        let verb_up = verb.to_ascii_uppercase();
+        // Without a path (the ribbon buttons): a file picker, then the
+        // command with the chosen path.
+        if args.is_empty() && matches!(verb_up.as_str(), "GEOIMPORT" | "GEOEXPORT") {
+            let kind = if verb_up == "GEOIMPORT" {
+                crate::io::gis_files::GeoFileKind::Import
+            } else {
+                crate::io::gis_files::GeoFileKind::Export
+            };
+            return Some(self.geo_file_picker(kind));
+        }
+        match verb_up.as_str() {
             "GEOIMPORT" => self.gis_import(i, &args),
             "GEOATTR" => self.gis_attributes(i),
             "GEOEXPORT" => self.gis_export(i, &args),
             _ => return None,
         }
         Some(self.finish_dispatch(cmd))
+    }
+
+    /// Opens the file picker of `kind` (desktop); the web build, which has
+    /// no paths, prints the command's usage instead.
+    pub(in crate::app) fn geo_file_picker(&mut self, kind: crate::io::gis_files::GeoFileKind) -> Task<Message> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Task::perform(crate::io::gis_files::pick(kind), move |p| Message::GeoFilePicked(kind, p))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let usage = match kind {
+                crate::io::gis_files::GeoFileKind::Import => crate::tr!("geo-gis", "import-usage"),
+                crate::io::gis_files::GeoFileKind::Export => crate::tr!("geo-gis", "export-usage"),
+                crate::io::gis_files::GeoFileKind::Image => crate::tr!("geo-tools", "image-usage"),
+            };
+            self.command_line.push_info(&usage);
+            Task::none()
+        }
     }
 
     /// The source CRS of a dataset, registering a WKT-only one as custom.

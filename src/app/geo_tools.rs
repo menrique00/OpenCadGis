@@ -88,6 +88,7 @@ fn parse_degrees(s: &str) -> Option<f64> {
 pub(crate) fn takes_inline_arguments(verb: &str) -> bool {
     const VERBS: &[&str] = &[
         "GEOCRS", "GEOMAP", "GEOZOOM", "GEOCACHE", "GEOREF", "GEOINFO", "GEOIMPORT", "GEOATTR", "GEOEXPORT", "GEOIMAGE", "GEOGRID",
+        "GEOLAYERS", "GEOLOCATE",
     ];
     VERBS.iter().any(|v| v.eq_ignore_ascii_case(verb))
 }
@@ -340,6 +341,7 @@ impl OpenCADStudio {
                     self.start_geo_command(i, Box::new(GeoAreaCommand { ctx, points: Vec::new() }));
                 }
             }
+            "GEOIMAGE" if args.is_empty() => return Some(self.geo_file_picker(crate::io::gis_files::GeoFileKind::Image)),
             "GEOIMAGE" => self.geo_image(i, &args),
             "GEOGRID" => self.geo_grid(i, &args),
             _ => return None,

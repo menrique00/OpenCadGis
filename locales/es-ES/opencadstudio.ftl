@@ -9232,6 +9232,8 @@ geo-crs =
     .scale-factor = Factor de escala
     .false-origin = Origen falso
     .error = Error
+    .transform-drawing = Transformar dibujo
+    .transform-done = El dibujo se ha movido a { $id }; su sistema de coordenadas es ahora { $id }.
 geo-map =
     .title = Proveedores cartográficos
     .map-on = Mostrar mapa de fondo
@@ -9292,6 +9294,9 @@ geo-map =
     .zoom-usage = GEOZOOM <longitud> <latitud> [ancho en metros] centra la vista en una posición geográfica.
     .zoomed = Vista centrada en { $x }, { $y } ({ $crs }).
     .offline-no-description = Modo sin conexión: la descripción de este servicio nunca se leyó con conexión, así que su mapa no se puede mostrar.
+    .cmd-refresh = Mapa recargado.
+    .cmd-opacity = Opacidad del mapa: { $percent } %.
+    .cmd-opacity-usage = Escriba GEOMAP OPACITY 0–100 (o GEOMAP TRANSPARENCY 0–100).
 geo-cache =
     .usage = GEOCACHE [? | CLEAR [ALL | proveedor] | PURGE | LIMIT <MB> | OFFLINE [ON | OFF]]
     .report = Caché de teselas: { $tiles } teselas, { $mb } MB de { $limit } MB ({ $expired } caducadas).
@@ -9336,6 +9341,11 @@ geo-gis =
     .attr-head = Objeto { $handle } — { $dataset } n.º { $number }
     .exported = Se exportaron { $count } elementos a { $path } (se omitieron { $skipped } objetos de otros tipos).
     .write-failed = No se pudo escribir { $path }: { $error }
+    .pick-import = Importar datos SIG
+    .filter-gis = Datos SIG
+    .pick-image = Insertar una imagen georreferenciada
+    .filter-raster = Imágenes raster
+    .pick-export = Exportar a GeoJSON
 geo-tools =
     .pick-first = GEODIST  Designe el primer punto:
     .pick-second = GEODIST  Designe el segundo punto:
@@ -9358,3 +9368,102 @@ geo-tools =
     .grid-done = Se dibujaron { $count } líneas de retícula ({ $crs }, cada { $interval }) en la capa { $layer }.
     .grid-erased = Se eliminaron { $count } objetos de la retícula.
     .grid-empty = El dibujo está vacío: no hay nada a lo que ajustar la retícula.
+geo-ribbon =
+    .tab = Geoespacial
+    .map-providers =
+        Proveedores
+        de mapa
+    .map-type =
+        Tipo de
+        mapa
+    .aerial = Ortofoto
+    .streets = Calles
+    .topographic = Topográfico
+    .hillshade = Sombreado
+    .map-toggle = Mapa sí/no
+    .refresh = Actualizar mapa
+    .crs-group = Sistema de coordenadas
+    .crs =
+        Sistema de
+        coordenadas
+    .current-crs = CRS actual
+    .detect-utm = Detectar UTM
+    .georeference = Georreferenciar
+    .geo-layers =
+        Capas
+        geo
+    .cache-group = Caché
+    .tile-cache =
+        Caché de
+        teselas
+    .offline = Modo sin conexión
+    .geolocation = Geolocalización
+    .go-to =
+        Ir a
+        ubicación
+    .point-coords = Coordenadas de punto
+    .gis = SIG
+    .import =
+        Importar
+        datos SIG
+    .image = Imagen georreferenciada
+    .export = Exportar GeoJSON
+    .attributes = Atributos SIG
+    .grid = Retícula de coordenadas
+    .grid-erase = Quitar retícula
+    .dist =
+        Distancia
+        geodésica
+    .area =
+        Área
+        geodésica
+geo-panel =
+    .title = Geoespacial
+    .tab-layers = Capas
+    .tab-cache = Caché de teselas
+    .tab-locate = Geolocalización
+    .map-layer = Mapa de fondo
+    .no-map = Este dibujo no tiene mapa elegido.
+    .providers = Proveedores…
+    .opacity = Opacidad
+    .transparency = Transparencia
+    .raster-layers = Imágenes raster
+    .no-rasters = No hay imágenes raster en el espacio modelo (GEOIMAGE inserta una).
+    .front = Delante
+    .back = Detrás
+    .gis-layers = Capas SIG
+    .no-gis = Aún no hay capas SIG (GEOIMPORT, GEOGRID).
+    .order-note = Orden de dibujo: el mapa de fondo queda siempre detrás; Delante y Detrás mueven un raster respecto a los demás objetos del dibujo.
+    .cache-usage = Espacio utilizado
+    .cache-size = Tamaño en disco
+    .cache-tiles = Teselas almacenadas
+    .cache-expired = Teselas caducadas
+    .cache-limit = Límite
+    .cache-session = Esta sesión
+    .cache-unavailable = La caché de teselas no está disponible (versión web, o no se pudo abrir el archivo de caché).
+    .cache-settings = Configuración
+    .offline = Modo sin conexión (sin descargas)
+    .offline-note = Sin conexión, los servicios que prohíben el uso sin conexión (mapas base de ESRI) solo muestran las teselas que siguen dentro de su vigencia en caché.
+    .limit-mb = Límite de la caché (MB)
+    .apply = Aplicar
+    .purge = Quitar teselas caducadas
+    .clear = Vaciar caché
+    .drawing-crs = CRS del dibujo
+    .view-centre = Centro de la vista
+    .need-crs = El dibujo aún no tiene sistema de coordenadas.
+    .open-crs = Sistema de coordenadas…
+    .go-lonlat = Longitud / latitud (WGS 84)
+    .longitude = Longitud
+    .latitude = Latitud
+    .go-utm = Coordenadas UTM
+    .easting = Este (E)
+    .northing = Norte (N)
+    .zone = Zona (14N)
+    .centre = Centrar mapa
+    .view-size = Tamaño de vista (m)
+    .query = Coordenadas del cursor
+    .pick-note = La barra de estado muestra la latitud y longitud del cursor. Designe puntos para obtener sus coordenadas geográficas y UTM.
+    .pick = Designar puntos
+    .centred = Centrado en { $lon }, { $lat }.
+    .bad-lonlat = Escriba una longitud (−180 a 180) y una latitud (−90 a 90).
+    .bad-utm = Escriba el este, el norte y la zona (por ejemplo 14N).

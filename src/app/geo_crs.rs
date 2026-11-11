@@ -49,6 +49,8 @@ pub(crate) struct GeoState {
     pub(super) map: super::geo_map::MapState,
     /// Drawing CRS → WGS 84 for the status bar's cursor readout, by CRS id.
     pub(super) cursor_ll: std::cell::RefCell<Option<(String, ocs_geo::crs::Transformer)>>,
+    /// The GEOSPATIAL panel (GEOLAYERS / GEOCACHE / GEOLOCATE).
+    pub(crate) panel: Option<crate::ui::window::geo_panel::State>,
 }
 
 impl Default for GeoState {
@@ -68,6 +70,7 @@ impl Default for GeoState {
             dialog: None,
             map: Default::default(),
             cursor_ll: Default::default(),
+            panel: None,
         }
     }
 }
@@ -330,6 +333,25 @@ impl OpenCADStudio {
                 }
             }
             GeoCrsMsg::ClearDisplay => self.set_display_crs(i, None),
+            GeoCrsMsg::TransformDrawing => {
+                if let Some(id) = state.selected.clone() {
+                    // The same command as typed: refuses (and says why) when
+                    // a move / rotate / scale cannot represent the change.
+                    let errors = self.command_line.error_revision;
+                    let _ = self.dispatch_command(&format!("GEOREF TRANSFORM {id}"));
+                    state.transform_note = Some(if self.command_line.error_revision != errors {
+                        Note {
+                            ok: false,
+                            text: self.command_line.last_error.clone().unwrap_or_default(),
+                        }
+                    } else {
+                        Note {
+                            ok: true,
+                            text: crate::tr!("geo-crs", "transform-done", id = id),
+                        }
+                    });
+                }
+            }
             GeoCrsMsg::Lon(s) => state.lon = s,
             GeoCrsMsg::Lat(s) => state.lat = s,
             GeoCrsMsg::DetectUtm => {

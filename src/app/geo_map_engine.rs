@@ -655,6 +655,8 @@ impl OpenCADStudio {
     /// Publishes the visible tiles to the scene, coarse fill-ins first.
     fn publish_map_tiles(&mut self, i: usize) {
         let tab_id = self.tabs[i].id;
+        // The drawing's map transparency (GEOMAP OPACITY), applied per tile.
+        let opacity = self.geo_project(i).map_opacity.clamp(0.0, 1.0) as f32;
         let Some(layer) = self.geo.map.engine.layers.get_mut(&tab_id) else {
             return;
         };
@@ -689,7 +691,10 @@ impl OpenCADStudio {
                 models.push((**model).clone());
             }
         }
-        let keys: Vec<String> = models.iter().map(|m| m.file_path.clone()).collect();
+        for m in &mut models {
+            m.opacity = opacity;
+        }
+        let keys: Vec<String> = models.iter().map(|m| format!("{}@{opacity}", m.file_path)).collect();
         if keys != layer.published {
             layer.published = keys;
             self.tabs[i].scene.map_tiles = Arc::new(models);
@@ -851,6 +856,25 @@ mod tests {
         assert_eq!(app.map_attribution().as_deref().map(|a| a.contains("Esri")), Some(true));
         // A freed request slot is refilled at once.
         assert_eq!(app.geo.map.engine.in_flight(tab_id(&app)), MAX_IN_FLIGHT);
+    }
+
+    #[test]
+    fn map_opacity_reaches_the_tiles_on_screen() {
+        let mut app = boca_scenario();
+        let _ = app.on_geo_map_tick();
+        let first = app.geo.map.engine.wanted(tab_id(&app))[0];
+        deliver(&mut app, first);
+        assert_eq!(app.tabs[app.active_tab].scene.map_tiles[0].opacity, 1.0);
+        let _ = app.dispatch_command("GEOMAP OPACITY 40");
+        let _ = app.on_geo_map_tick();
+        let t = &app.tabs[app.active_tab].scene.map_tiles;
+        assert!(!t.is_empty() && (t[0].opacity - 0.4).abs() < 1e-6, "{}", t[0].opacity);
+        let _ = app.dispatch_command("GEOMAP TRANSPARENCY 75");
+        assert!((app.geo_project(app.active_tab).map_opacity - 0.25).abs() < 1e-9);
+        let _ = app.dispatch_command("GEOMAP TOGGLE");
+        assert!(app.geo.map.engine.layers.get(&tab_id(&app)).is_none() || app.geo_map_wants_tick());
+        let _ = app.dispatch_command("GEOMAP REFRESH");
+        assert!(app.command_line.last_error.as_deref().map_or(true, |e| !e.contains("Unknown command")));
     }
 
     #[test]

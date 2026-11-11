@@ -96,6 +96,7 @@ mod geo_project;
 mod geo_georef;
 mod geo_gis;
 mod geo_tools;
+mod geo_panel;
 #[cfg(test)]
 mod qselect_tests;
 mod quick_calc;
@@ -3350,6 +3351,8 @@ pub enum ModalKind {
     GeoCrs,
     /// Map Providers (GEOMAP).
     GeoMap,
+    /// GEOSPATIAL panel: layers, tile cache, geolocation.
+    GeoPanel,
     DrawingProperties,
     SelectSimilarSettings,
     BlockSaveAs,
@@ -4139,6 +4142,9 @@ pub enum Message {
     Purge(crate::ui::window::purge::PurgeMsg),
     GeoCrs(crate::ui::window::geo_crs::GeoCrsMsg),
     GeoMap(crate::ui::window::geo_map::GeoMapMsg),
+    GeoPanel(crate::ui::window::geo_panel::GeoPanelMsg),
+    /// A GEOIMPORT / GEOIMAGE / GEOEXPORT file picker closed (None: cancelled).
+    GeoFilePicked(crate::io::gis_files::GeoFileKind, Option<std::path::PathBuf>),
     /// Map engine heartbeat (only while a background map is shown).
     GeoMapTick,
     /// A background map tile finished loading.

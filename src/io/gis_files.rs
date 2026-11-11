@@ -11,7 +11,7 @@
 //! companion files and, for GeoPackage, runs the SQL.
 
 use ocs_geo::gis::{self, csv::CsvOptions, Dataset};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 
 fn stem(path: &Path) -> String {
@@ -24,6 +24,59 @@ fn sibling(path: &Path, ext: &str) -> Option<std::path::PathBuf> {
         .into_iter()
         .map(|e| path.with_extension(e))
         .find(|p| p.exists())
+}
+
+/// What a geospatial file picker is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeoFileKind {
+    /// GEOIMPORT: a GIS vector file.
+    Import,
+    /// GEOIMAGE: a georeferenced raster.
+    Image,
+    /// GEOEXPORT: where the GeoJSON goes.
+    Export,
+}
+
+impl GeoFileKind {
+    pub fn command(self) -> &'static str {
+        match self {
+            GeoFileKind::Import => "GEOIMPORT",
+            GeoFileKind::Image => "GEOIMAGE",
+            GeoFileKind::Export => "GEOEXPORT",
+        }
+    }
+}
+
+/// The file picker of GEOIMPORT / GEOIMAGE / GEOEXPORT run without a path.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn pick(kind: GeoFileKind) -> Option<PathBuf> {
+    let d = crate::sys::file_dialog();
+    let handle = match kind {
+        GeoFileKind::Import => {
+            d.set_title(crate::tr!("geo-gis", "pick-import"))
+                .add_filter(crate::tr!("geo-gis", "filter-gis"), &["geojson", "json", "shp", "gpkg", "csv", "txt", "tsv"])
+                .add_filter("GeoJSON", &["geojson", "json"])
+                .add_filter("Shapefile", &["shp"])
+                .add_filter("GeoPackage", &["gpkg"])
+                .add_filter("CSV", &["csv", "txt", "tsv"])
+                .pick_file()
+                .await?
+        }
+        GeoFileKind::Image => {
+            d.set_title(crate::tr!("geo-gis", "pick-image"))
+                .add_filter(crate::tr!("geo-gis", "filter-raster"), &["tif", "tiff", "png", "jpg", "jpeg", "bmp", "webp", "gif"])
+                .pick_file()
+                .await?
+        }
+        GeoFileKind::Export => {
+            d.set_title(crate::tr!("geo-gis", "pick-export"))
+                .add_filter("GeoJSON", &["geojson"])
+                .set_file_name("export.geojson")
+                .save_file()
+                .await?
+        }
+    };
+    Some(crate::sys::handle_path(&handle))
 }
 
 /// Reads every dataset of a GIS file.

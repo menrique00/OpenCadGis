@@ -9230,6 +9230,8 @@ geo-crs =
     .scale-factor = Scale factor
     .false-origin = False origin
     .error = Error
+    .transform-drawing = Transform drawing
+    .transform-done = The drawing was moved into { $id }; its coordinate system is now { $id }.
 geo-map =
     .title = Map Providers
     .map-on = Show background map
@@ -9290,6 +9292,9 @@ geo-map =
     .zoom-usage = GEOZOOM <longitude> <latitude> [width in metres] centres the view on a geographic position.
     .zoomed = View centred on { $x }, { $y } ({ $crs }).
     .offline-no-description = Offline mode: this service's description was never read with a connection, so its map cannot be shown.
+    .cmd-refresh = Map reloaded.
+    .cmd-opacity = Map opacity: { $percent } %.
+    .cmd-opacity-usage = Type GEOMAP OPACITY 0–100 (or GEOMAP TRANSPARENCY 0–100).
 geo-cache =
     .usage = GEOCACHE [? | CLEAR [ALL | provider] | PURGE | LIMIT <MB> | OFFLINE [ON | OFF]]
     .report = Map tile cache: { $tiles } tiles, { $mb } MB of { $limit } MB ({ $expired } expired).
@@ -9334,6 +9339,11 @@ geo-gis =
     .attr-head = Object { $handle } — { $dataset } #{ $number }
     .exported = Exported { $count } features to { $path } ({ $skipped } objects of other types skipped).
     .write-failed = Could not write { $path }: { $error }
+    .pick-import = Import GIS data
+    .filter-gis = GIS data
+    .pick-image = Insert a georeferenced image
+    .filter-raster = Raster images
+    .pick-export = Export to GeoJSON
 geo-tools =
     .pick-first = GEODIST  Specify first point:
     .pick-second = GEODIST  Specify second point:
@@ -9356,3 +9366,102 @@ geo-tools =
     .grid-done = Drew { $count } grid lines ({ $crs }, every { $interval }) on layer { $layer }.
     .grid-erased = Removed { $count } grid objects.
     .grid-empty = The drawing is empty: there is nothing to fit a grid to.
+geo-ribbon =
+    .tab = Geospatial
+    .map-providers =
+        Map
+        Providers
+    .map-type =
+        Map
+        Type
+    .aerial = Aerial
+    .streets = Streets
+    .topographic = Topographic
+    .hillshade = Hillshade
+    .map-toggle = Map On/Off
+    .refresh = Refresh Map
+    .crs-group = Coordinate System
+    .crs =
+        Coordinate
+        System
+    .current-crs = Current CRS
+    .detect-utm = Detect UTM
+    .georeference = Georeference
+    .geo-layers =
+        Geo
+        Layers
+    .cache-group = Cache
+    .tile-cache =
+        Tile
+        Cache
+    .offline = Offline Mode
+    .geolocation = Geolocation
+    .go-to =
+        Go To
+        Location
+    .point-coords = Point Coordinates
+    .gis = GIS
+    .import =
+        Import
+        GIS Data
+    .image = Georeferenced Image
+    .export = Export GeoJSON
+    .attributes = GIS Attributes
+    .grid = Coordinate Grid
+    .grid-erase = Remove Grid
+    .dist =
+        Geodetic
+        Distance
+    .area =
+        Geodetic
+        Area
+geo-panel =
+    .title = Geospatial
+    .tab-layers = Layers
+    .tab-cache = Tile cache
+    .tab-locate = Geolocation
+    .map-layer = Background map
+    .no-map = No map chosen for this drawing.
+    .providers = Providers…
+    .opacity = Opacity
+    .transparency = Transparency
+    .raster-layers = Raster images
+    .no-rasters = No raster images in model space (GEOIMAGE inserts one).
+    .front = Front
+    .back = Back
+    .gis-layers = GIS layers
+    .no-gis = No GIS layers yet (GEOIMPORT, GEOGRID).
+    .order-note = Drawing order: the background map is always at the back; Front and Back move a raster against the other objects of the drawing.
+    .cache-usage = Space used
+    .cache-size = Size on disk
+    .cache-tiles = Stored tiles
+    .cache-expired = Expired tiles
+    .cache-limit = Limit
+    .cache-session = This session
+    .cache-unavailable = The tile cache is not available (web version, or the cache file could not be opened).
+    .cache-settings = Settings
+    .offline = Offline mode (no downloads)
+    .offline-note = Offline, services that forbid offline use (ESRI basemaps) only show tiles still within their cache lifetime.
+    .limit-mb = Cache limit (MB)
+    .apply = Apply
+    .purge = Remove expired tiles
+    .clear = Clear cache
+    .drawing-crs = Drawing CRS
+    .view-centre = View centre
+    .need-crs = The drawing has no coordinate system yet.
+    .open-crs = Coordinate System…
+    .go-lonlat = Longitude / latitude (WGS 84)
+    .longitude = Longitude
+    .latitude = Latitude
+    .go-utm = UTM coordinates
+    .easting = Easting (E)
+    .northing = Northing (N)
+    .zone = Zone (14N)
+    .centre = Centre map
+    .view-size = View size (m)
+    .query = Cursor coordinates
+    .pick-note = The status bar shows the latitude and longitude of the cursor. Pick points to list their geographic and UTM coordinates.
+    .pick = Pick points
+    .centred = Centred on { $lon }, { $lat }.
+    .bad-lonlat = Type a longitude (−180 to 180) and a latitude (−90 to 90).
+    .bad-utm = Type the easting, the northing and the zone (for example 14N).

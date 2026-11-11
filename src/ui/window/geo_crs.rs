@@ -28,6 +28,8 @@ pub enum GeoCrsMsg {
     RemoveCustom,
     TestX(String),
     TestY(String),
+    /// Move the drawing's entities into the selected CRS (GEOREF TRANSFORM).
+    TransformDrawing,
 }
 
 /// One row of the search result list.
@@ -81,6 +83,8 @@ pub(crate) struct State {
     pub test_x: String,
     pub test_y: String,
     pub test_result: Option<Note>,
+    /// Outcome of the last "Transform drawing".
+    pub transform_note: Option<Note>,
 }
 
 fn msg(m: GeoCrsMsg) -> Message {
@@ -207,6 +211,8 @@ pub(crate) fn view(state: &State, sizing: crate::ui::modal::ModalSizing) -> Elem
             .on_press_maybe(has_sel.then_some(msg(GeoCrsMsg::SetDrawing)))
             .style(button::primary),
         button(small(tr("set-display"))).on_press_maybe(has_sel.then_some(msg(GeoCrsMsg::SetDisplay))),
+        button(small(crate::tr!("geo-crs", "transform-drawing")))
+            .on_press_maybe((has_sel && state.drawing_assigned).then_some(msg(GeoCrsMsg::TransformDrawing))),
         Space::new().width(Fill),
         button(small(tr("remove-custom")))
             .on_press_maybe(state.selected_is_custom.then_some(msg(GeoCrsMsg::RemoveCustom))),
@@ -220,6 +226,7 @@ pub(crate) fn view(state: &State, sizing: crate::ui::modal::ModalSizing) -> Elem
             .height(Fill)
             .width(Fill),
         assign,
+        note_view(&state.transform_note),
     ]
     .spacing(6)
     .width(Length::FillPortion(1));
