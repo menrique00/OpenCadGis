@@ -42,6 +42,7 @@ pub mod georef;
 pub mod gis;
 pub mod map;
 pub mod providers;
+pub mod surface;
 pub mod tiles;
 
 pub use error::GeoError;

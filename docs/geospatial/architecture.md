@@ -12,6 +12,7 @@ terminar la Fase 8. Cada parte tiene su documento:
 | [project.md](project.md) | Configuración guardada en el dibujo, georreferenciación |
 | [gis.md](gis.md) | Importación/exportación SIG, raster georreferenciado, medición, retícula |
 | [ui.md](ui.md) | Pestaña *Geospatial* de la cinta y diálogo *Geoespacial* |
+| [surfaces.md](surfaces.md) | Superficies TIN desde CSV: motor, curvas de nivel, fases S1–S5 |
 | [user_guide.md](user_guide.md) | Guía de uso |
 | [architecture_audit.md](architecture_audit.md) | Auditoría inicial (Fase 0) y decisiones de partida |
 
@@ -47,7 +48,7 @@ terminar la Fase 8. Cada parte tiene su documento:
 ┌───────────────────────────── crates/ocs_geo ────────────────────────────────────────┐
 │ crs (catálogo, UTM, Transformer/proj4rs) · tiles (rejillas) · providers (ArcGIS, XYZ)│
 │ map (planificación, mallas reproyectadas) · cache (políticas) · geodesy · georef     │
-│ gis (GeoJSON, Shapefile, GeoPackage/WKB, CSV, WKT .prj)                              │
+│ gis (GeoJSON, Shapefile, GeoPackage/WKB, CSV, WKT .prj) · surface (TIN, curvas)      │
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 

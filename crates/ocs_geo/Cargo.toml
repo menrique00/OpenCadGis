@@ -17,6 +17,10 @@ publish = false
 # bundle small.
 proj4rs = { version = "0.3", default-features = false }
 serde = { version = "1", features = ["derive"] }
+# Delaunay triangulation of TIN surfaces (MIT OR Apache-2.0, pure Rust,
+# robust predicates). Pinned to the version opencadkernel already uses, so
+# nothing new enters Cargo.lock.
+spade = "=2.15.1"
 serde_json = "1"
 
 [dev-dependencies]

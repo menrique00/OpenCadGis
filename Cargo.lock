@@ -4404,6 +4404,7 @@ dependencies = [
  "proj4rs",
  "serde",
  "serde_json",
+ "spade",
  "ureq",
 ]
 
