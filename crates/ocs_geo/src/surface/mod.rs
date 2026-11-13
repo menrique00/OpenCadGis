@@ -6,7 +6,10 @@
 //! those with an edge longer than the maximum, and those outside the outer
 //! boundary or inside a hole. The result answers elevation, slope and
 //! statistics queries ([`Tin::elevation_at`], [`Tin::slope_at`],
-//! [`Tin::stats`]) and yields contour lines ([`Tin::contours`]).
+//! [`Tin::stats`]) and yields contour lines ([`Tin::contours`]), analysis
+//! bands ([`Tin::elevation_bands`], [`Tin::slope_bands`]) and, against
+//! another surface or a level, cut and fill volumes ([`Tin::difference`],
+//! [`Tin::cut_fill`]).
 //!
 //! Coordinates are the drawing's own (x = easting, y = northing, z =
 //! elevation), never altered: the triangulation runs on coordinates relative
@@ -18,10 +21,12 @@
 mod analysis;
 mod contours;
 pub mod points;
+mod volumes;
 
 pub use analysis::{equal_breaks, Band};
 pub use contours::{Contour, ContourOptions};
 pub use points::{read_points, PointFile, PointFileOptions, PointFormat, SurveyPoint};
+pub use volumes::{Reference, Volumes};
 
 use spade::{DelaunayTriangulation, HasPosition, Point2, Triangulation};
 use std::collections::HashMap;
@@ -478,6 +483,33 @@ impl GridIndex {
             }
         }
         GridIndex { origin: [ext[0], ext[1]], cell, cols, rows, cells }
+    }
+
+    /// Triangles whose cells meet the box `min`–`max` (a triangle may be
+    /// listed more than once).
+    fn candidates_in(&self, min: [f64; 2], max: [f64; 2], out: &mut Vec<u32>) {
+        let cell = |v: f64, o: f64, n: usize| -> Option<usize> {
+            let f = (v - o) / self.cell;
+            f.is_finite().then(|| (f.max(0.0) as usize).min(n - 1))
+        };
+        let (Some(c0), Some(r0), Some(c1), Some(r1)) = (
+            cell(min[0], self.origin[0], self.cols),
+            cell(min[1], self.origin[1], self.rows),
+            cell(max[0], self.origin[0], self.cols),
+            cell(max[1], self.origin[1], self.rows),
+        ) else {
+            return;
+        };
+        let right = self.origin[0] + self.cols as f64 * self.cell;
+        let top = self.origin[1] + self.rows as f64 * self.cell;
+        if max[0] < self.origin[0] || max[1] < self.origin[1] || min[0] > right || min[1] > top {
+            return;
+        }
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                out.extend_from_slice(&self.cells[r * self.cols + c]);
+            }
+        }
     }
 
     fn candidates(&self, x: f64, y: f64) -> &[u32] {

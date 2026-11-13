@@ -117,6 +117,7 @@ impl CadModule for GeospatialModule {
                     tools: vec![
                         RibbonItem::LargeTool(tool("GEOSURFACE", "Surface\nManager", icon!("surface"))),
                         RibbonItem::LabeledTool(tool("GEOSURFACE NEW", "Surface from CSV", icon!("surface_new"))),
+                        RibbonItem::LabeledTool(tool("GEOSURFACE VOLUME", "Cut/Fill Volume", icon!("surface_volume"))),
                         RibbonItem::LabeledTool(tool("GEOSURFACE ?", "Surface Report", icon!("info"))),
                     ],
                 },

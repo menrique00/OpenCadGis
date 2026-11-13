@@ -8,6 +8,7 @@
 //! | `… SHOW TIN,BORDER,MAJOR,MINOR,EDGES \| ALL \| NONE` · `… SMOOTH 0–3` | display style: drawn components, contour smoothing |
 //! | `… ANALYSIS NONE\|ELEVATION\|SLOPE` · `… BANDS n` · `… SLOPES "0,2,5,10"` | analysis bands as coloured hatches, with their areas (S4) |
 //! | `GEOSURFACE` / `GEOSURFACE NEW` | the Surfaces dialog / its new-surface form |
+//! | `GEOSURFACE VOLUME name base comparison\|z [INTERVAL m] [SHOW …]` | cut and fill against another surface or a level (S5, [`volume`]) |
 //! | `GEOSURFACE ERASE name` | removes the surface and its drawing |
 //! | `GEOSURFACE ?` / `GEOSURFACE ? name` | lists the surfaces / one surface |
 //!
@@ -541,6 +542,11 @@ pub(crate) fn band_label(analysis: Analysis, b: &ocs_geo::surface::Band) -> Stri
 /// list) plus a few sampled values.
 type Fingerprint = (usize, usize, u64);
 
+/// Whether a record is tagged `app` (group 1, first in the record).
+fn tagged(x: &XRecord, app: &str) -> bool {
+    x.entries.iter().find(|e| e.code == 1).is_some_and(|e| matches!(&e.value, XRecordValue::String(s) if s == app))
+}
+
 fn fingerprint(x: &XRecord) -> Fingerprint {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -577,6 +583,9 @@ impl OpenCADStudio {
         let mut out = Vec::new();
         for (name, h) in dict.iter() {
             let Some(ObjectType::XRecord(x)) = doc.objects.get(&h) else { continue };
+            if !tagged(x, APP) {
+                continue;
+            }
             let fp = fingerprint(x);
             let key = (tab.id, h);
             if let Some((cached, tin)) = cache.get(&key) {
@@ -614,20 +623,27 @@ impl OpenCADStudio {
         if !cursor.is_finite() {
             return None;
         }
-        let (name, z) = self.surface_elevation(i, cursor.x, cursor.y)?;
+        let volume = self.volume_status(i, cursor.x, cursor.y);
+        let Some((name, z)) = self.surface_elevation(i, cursor.x, cursor.y) else { return volume };
         let slope = self
             .surface_tins(i)
             .into_iter()
             .find(|(n, _)| *n == name)
             .and_then(|(_, t)| t.slope_at(cursor.x, cursor.y))
             .map_or_else(String::new, |s| format!("{:.1}", s.grade * 100.0));
-        Some(crate::tr!("geo-surface", "status", z = format!("{z:.3}"), slope = slope, name = name))
+        let s = crate::tr!("geo-surface", "status", z = format!("{z:.3}"), slope = slope, name = name);
+        Some(match volume {
+            Some(v) => format!("{s} · {v}"),
+            None => s,
+        })
     }
 }
 
 // ── Surfaces dialog ─────────────────────────────────────────────────────
 
-use crate::ui::window::geo_surface::{AnalysisChoice, DupChoice, LegendRow, Row as PanelRow, State as PanelState, SurfaceMsg};
+use crate::ui::window::geo_surface::{
+    AnalysisChoice, CompareChoice, DupChoice, LegendRow, Row as PanelRow, State as PanelState, SurfaceMsg, VolumeRow,
+};
 
 /// Options of the form as GEOSURFACE arguments.
 fn panel_options(s: &PanelState) -> String {
@@ -702,17 +718,39 @@ impl OpenCADStudio {
                 })
             })
             .collect();
+        let volumes = read_volumes(&self.tabs[i].scene.document)
+            .into_iter()
+            .map(|v| VolumeRow {
+                name: v.name.clone(),
+                base: v.base.clone(),
+                comparison: v.comparison.text(),
+                cut: v.result.cut,
+                fill: v.result.fill,
+                cut_area: v.result.cut_area,
+                fill_area: v.result.fill_area,
+                area: v.result.area_2d,
+                min_dz: v.result.min_dz,
+                max_dz: v.result.max_dz,
+            })
+            .collect();
         if let Some(state) = self.geo.surface_panel.as_mut() {
             state.rows = rows;
+            state.volumes = volumes;
         }
     }
 
     /// Shows surface `name` with its options in the form.
     fn select_surface(&mut self, name: &str) {
         let def = read(&self.tabs[self.active_tab].scene.document, name);
+        let volume = read_volume(&self.tabs[self.active_tab].scene.document, name);
         let Some(state) = self.geo.surface_panel.as_mut() else { return };
         state.creating = false;
+        state.creating_volume = false;
         state.selected = Some(name.to_string());
+        if let Some(v) = volume {
+            state.vol_interval = v.interval.to_string();
+            state.vol_show = v.show;
+        }
         if let Some(d) = def {
             state.max_edge = d.max_edge_length.map(|m| m.to_string()).unwrap_or_default();
             state.duplicates = DupChoice(d.duplicates);
@@ -741,6 +779,7 @@ impl OpenCADStudio {
         match m {
             SurfaceMsg::Select(name) => {
                 s.note = None;
+                s.creating_volume = false;
                 self.geo.surface_panel = Some(s);
                 self.select_surface(&name);
                 return Task::none();
@@ -822,6 +861,65 @@ impl OpenCADStudio {
                 self.surface_panel_note(result.is_none(), result.unwrap_or_else(|| format!("{} {name}", tr("done-erase"))));
                 return Task::none();
             }
+            SurfaceMsg::NewVolume => {
+                s.creating = false;
+                s.creating_volume = true;
+                s.selected = None;
+                s.note = None;
+                s.vol_name = String::new();
+                s.vol_base = s.rows.first().map(|r| r.name.clone());
+                s.vol_compare = Some(CompareChoice(s.rows.get(1).map(|r| r.name.clone())));
+                s.vol_interval = "0".into();
+                s.vol_show = volume::SHOW_CUT | volume::SHOW_FILL | volume::SHOW_VBORDER;
+            }
+            SurfaceMsg::VolName(v) => s.vol_name = v,
+            SurfaceMsg::VolBase(v) => s.vol_base = Some(v),
+            SurfaceMsg::VolCompare(c) => s.vol_compare = Some(c),
+            SurfaceMsg::VolLevel(v) => s.vol_level = v,
+            SurfaceMsg::VolInterval(v) => s.vol_interval = v,
+            SurfaceMsg::VolShow(bit, on) => s.vol_show = if on { s.vol_show | bit } else { s.vol_show & !bit },
+            SurfaceMsg::VolCreate => {
+                let base = s.vol_base.clone().unwrap_or_default();
+                let other = match &s.vol_compare {
+                    Some(CompareChoice(Some(name))) => quote(name),
+                    Some(CompareChoice(None)) => s.vol_level.trim().replace(',', "."),
+                    None => String::new(),
+                };
+                let line = format!(
+                    "GEOSURFACE VOLUME {} {} {} INTERVAL {} SHOW {}",
+                    quote(&s.vol_name),
+                    quote(&base),
+                    other,
+                    if s.vol_interval.trim().is_empty() { "0" } else { s.vol_interval.trim() },
+                    volume::vshow_text(s.vol_show)
+                );
+                let name = s.vol_name.trim().to_string();
+                self.geo.surface_panel = Some(s);
+                let result = self.surface_panel_run(&line);
+                self.refresh_surface_panel();
+                match result {
+                    Some(e) => self.surface_panel_note(false, e),
+                    None => {
+                        self.select_surface(&name);
+                        self.surface_panel_note(true, format!("{} {name}", tr("done-create")));
+                    }
+                }
+                return Task::none();
+            }
+            SurfaceMsg::VolApply => {
+                let Some(name) = s.selected.clone() else { return Task::none() };
+                let line = format!(
+                    "GEOSURFACE REBUILD {} INTERVAL {} SHOW {}",
+                    quote(&name),
+                    if s.vol_interval.trim().is_empty() { "0" } else { s.vol_interval.trim() },
+                    volume::vshow_text(s.vol_show)
+                );
+                self.geo.surface_panel = Some(s);
+                let result = self.surface_panel_run(&line);
+                self.refresh_surface_panel();
+                self.surface_panel_note(result.is_none(), result.unwrap_or_else(|| format!("{} {name}", tr("done-apply"))));
+                return Task::none();
+            }
             SurfaceMsg::Zoom => {
                 if let Some(name) = s.selected.clone() {
                     let i = self.active_tab;
@@ -865,6 +963,20 @@ impl OpenCADStudio {
         let args = super::geo_gis::words(rest);
         let sub = args.first().map(|s| s.to_ascii_uppercase()).unwrap_or_default();
         match sub.as_str() {
+            "VOLUME" if args.len() == 1 => {
+                self.open_surface_panel(false);
+                if self.geo.surface_panel.as_ref().is_some_and(|s| !s.rows.is_empty()) {
+                    let _ = self.on_geo_surface(SurfaceMsg::NewVolume);
+                }
+            }
+            "VOLUME" => self.volume_create(i, &args[1..]),
+            "REBUILD" if args.len() >= 2 && read_volume(&self.tabs[i].scene.document, &args[1]).is_some() => {
+                let def = read_volume(&self.tabs[i].scene.document, &args[1]).unwrap();
+                self.volume_rebuild(i, def, &args[2..])
+            }
+            "ERASE" if args.len() >= 2 && read_volume(&self.tabs[i].scene.document, &args[1]).is_some() => {
+                self.volume_erase(i, &args[1])
+            }
             "CREATE" | "REBUILD" if args.len() >= 2 => self.surface_create_or_rebuild(i, sub == "CREATE", &args[1..]),
             "ERASE" if args.len() >= 2 => self.surface_erase(i, &args[1]),
             "?" | "LIST" => self.surface_list(i, args.get(1).map(String::as_str)),
@@ -986,7 +1098,7 @@ impl OpenCADStudio {
         }
         let existing = read(&self.tabs[i].scene.document, &name);
         let (mut def, opts_from) = if create {
-            if existing.is_some() {
+            if entry_handle(&self.tabs[i].scene.document, &name).is_some() {
                 self.command_line.push_error(&crate::tr!("geo-surface", "exists", name = name));
                 return;
             }
@@ -1265,6 +1377,16 @@ impl OpenCADStudio {
     fn surface_list(&mut self, i: usize, only: Option<&str>) {
         let all = read_all(&self.tabs[i].scene.document);
         let defs: Vec<&SurfaceDef> = all.iter().filter(|d| only.is_none_or(|n| d.name.eq_ignore_ascii_case(n))).collect();
+        let volumes: Vec<VolumeDef> = read_volumes(&self.tabs[i].scene.document)
+            .into_iter()
+            .filter(|d| only.is_none_or(|n| d.name.eq_ignore_ascii_case(n)))
+            .collect();
+        for v in &volumes {
+            self.report_volume(v);
+        }
+        if defs.is_empty() && !volumes.is_empty() {
+            return;
+        }
         if defs.is_empty() {
             match only {
                 Some(n) => self.command_line.push_error(&crate::tr!("geo-surface", "not-found", name = n.to_string())),
@@ -1293,6 +1415,9 @@ impl OpenCADStudio {
         }
     }
 }
+
+mod volume;
+pub(crate) use volume::{read_volume, read_volumes, VolumeDef};
 
 #[cfg(test)]
 mod tests;

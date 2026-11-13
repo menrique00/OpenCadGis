@@ -48,6 +48,38 @@ pub(crate) struct LegendRow {
     pub percent: f64,
 }
 
+/// Colours of cut (red) and fill (blue): hatches and swatches.
+pub(crate) const CUT_COLOR: (u8, u8, u8) = (205, 45, 45);
+pub(crate) const FILL_COLOR: (u8, u8, u8) = (40, 100, 210);
+
+/// What a volume compares its base with: a surface, or `None` = a level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompareChoice(pub Option<String>);
+
+impl std::fmt::Display for CompareChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Some(s) => write!(f, "{s}"),
+            None => write!(f, "{}", tr("vol-level-choice")),
+        }
+    }
+}
+
+/// One volume surface of the drawing, with its last results.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct VolumeRow {
+    pub name: String,
+    pub base: String,
+    pub comparison: String,
+    pub cut: f64,
+    pub fill: f64,
+    pub cut_area: f64,
+    pub fill_area: f64,
+    pub area: f64,
+    pub min_dz: f64,
+    pub max_dz: f64,
+}
+
 /// Point-file layout choice (shown by its code).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormatChoice(pub PointFormat);
@@ -111,6 +143,16 @@ pub enum SurfaceMsg {
     Apply,
     Erase,
     Zoom,
+    // Volume surfaces (S5).
+    NewVolume,
+    VolName(String),
+    VolBase(String),
+    VolCompare(CompareChoice),
+    VolLevel(String),
+    VolInterval(String),
+    VolShow(u8, bool),
+    VolCreate,
+    VolApply,
 }
 
 /// One surface of the drawing.
@@ -150,6 +192,15 @@ pub(crate) struct State {
     pub analysis: AnalysisChoice,
     pub bands: String,
     pub slopes: String,
+    // Volume surfaces (S5): list, new-volume form and selected volume's style.
+    pub volumes: Vec<VolumeRow>,
+    pub creating_volume: bool,
+    pub vol_name: String,
+    pub vol_base: Option<String>,
+    pub vol_compare: Option<CompareChoice>,
+    pub vol_level: String,
+    pub vol_interval: String,
+    pub vol_show: u8,
     /// Outcome of the last action: (ok, text).
     pub note: Option<(bool, String)>,
 }
@@ -173,6 +224,14 @@ impl Default for State {
             analysis: AnalysisChoice(0),
             bands: "6".into(),
             slopes: "0,2,5,10,15,25".into(),
+            volumes: Vec::new(),
+            creating_volume: false,
+            vol_name: String::new(),
+            vol_base: None,
+            vol_compare: None,
+            vol_level: "0".into(),
+            vol_interval: "0".into(),
+            vol_show: 7,
             note: None,
         }
     }
@@ -351,19 +410,137 @@ fn surface_view<'a>(state: &'a State, r: &'a Row) -> Element<'a, Message> {
     .into()
 }
 
+/// Colour swatch.
+fn swatch(c: (u8, u8, u8)) -> Element<'static, Message> {
+    container(Space::new().width(Length::Fixed(28.0)).height(Length::Fixed(12.0)))
+        .style(move |_t: &Theme| container::Style {
+            background: Some(Background::Color(iced::Color::from_rgb8(c.0, c.1, c.2))),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Δz contour interval and drawn components of a volume.
+fn volume_options(state: &State) -> Element<'_, Message> {
+    let mut show = row![].spacing(12);
+    for (bit, key) in [(1u8, "vol-show-cut"), (2, "vol-show-fill"), (4, "show-border"), (8, "vol-show-contours")] {
+        show = show.push(
+            checkbox(state.vol_show & bit != 0)
+                .label(tr(key))
+                .text_size(12)
+                .on_toggle(move |v| msg(SurfaceMsg::VolShow(bit, v))),
+        );
+    }
+    column![
+        section_label(tr("style").into()),
+        labelled(tr("vol-interval"), field(&state.vol_interval, SurfaceMsg::VolInterval).width(Length::Fixed(120.0))),
+        labelled(tr("show"), show),
+    ]
+    .spacing(6)
+    .into()
+}
+
+fn volume_form(state: &State) -> Element<'_, Message> {
+    let surfaces: Vec<String> = state.rows.iter().map(|r| r.name.clone()).collect();
+    let compare: Vec<CompareChoice> =
+        surfaces.iter().cloned().map(|s| CompareChoice(Some(s))).chain(std::iter::once(CompareChoice(None))).collect();
+    let level = state.vol_compare.as_ref().is_some_and(|c| c.0.is_none());
+    column![
+        section_label(tr("vol-new").into()),
+        labelled(tr("name"), field(&state.vol_name, SurfaceMsg::VolName).width(Length::Fixed(240.0))),
+        labelled(
+            tr("vol-base"),
+            crate::ui::dropdown_list::pick_list(state.vol_base.clone(), surfaces, |s| s.clone())
+                .on_select(|s| msg(SurfaceMsg::VolBase(s)))
+                .text_size(12)
+                .padding([3, 6])
+                .width(Length::Fixed(240.0)),
+        ),
+        labelled(
+            tr("vol-compare"),
+            crate::ui::dropdown_list::pick_list(state.vol_compare.clone(), compare, |c| c.to_string())
+                .on_select(|c| msg(SurfaceMsg::VolCompare(c)))
+                .text_size(12)
+                .padding([3, 6])
+                .width(Length::Fixed(240.0)),
+        ),
+        if level {
+            labelled(tr("vol-level"), field(&state.vol_level, SurfaceMsg::VolLevel).width(Length::Fixed(120.0)))
+        } else {
+            Space::new().into()
+        },
+        text(tr("vol-note")).size(11),
+        volume_options(state),
+        row![Space::new().width(Fill), button(small(tr("vol-create"))).on_press(msg(SurfaceMsg::VolCreate)).padding([4, 16])],
+    ]
+    .spacing(6)
+    .into()
+}
+
+fn volume_view<'a>(state: &'a State, v: &'a VolumeRow) -> Element<'a, Message> {
+    let line = |c: (u8, u8, u8), label: String, vol: f64, area: f64| -> Element<'static, Message> {
+        row![
+            swatch(c),
+            small(label).width(Length::Fixed(134.0)),
+            small(format!("{vol:.2} m³")).width(Length::Fixed(130.0)),
+            small(format!("{area:.1} m²")),
+        ]
+        .spacing(8)
+        .align_y(iced::Center)
+        .into()
+    };
+    column![
+        section_label(format!("{} — {}", tr("vol-properties"), v.name).into()),
+        stat(tr("vol-base"), v.base.clone()),
+        stat(tr("vol-compare"), v.comparison.clone()),
+        section_label(tr("vol-results").into()),
+        line(CUT_COLOR, tr("vol-cut"), v.cut, v.cut_area),
+        line(FILL_COLOR, tr("vol-fill"), v.fill, v.fill_area),
+        stat(tr("vol-net"), format!("{:+.2} m³", v.fill - v.cut)),
+        stat(tr("vol-area"), format!("{:.1} m²", v.area)),
+        stat(tr("vol-dz"), format!("{:+.3} / {:+.3}", v.min_dz, v.max_dz)),
+        text(tr("vol-note")).size(11),
+        volume_options(state),
+        row![
+            button(small(tr("zoom"))).on_press(msg(SurfaceMsg::Zoom)).padding([4, 12]),
+            button(small(tr("erase"))).on_press(msg(SurfaceMsg::Erase)).padding([4, 12]),
+            Space::new().width(Fill),
+            button(small(tr("vol-apply"))).on_press(msg(SurfaceMsg::VolApply)).padding([4, 16]),
+        ]
+        .spacing(8),
+    ]
+    .spacing(6)
+    .into()
+}
+
 pub(crate) fn view(state: &State, sizing: crate::ui::modal::ModalSizing) -> Element<'_, Message> {
     let mut list = column![section_label(tr("surfaces").into())].spacing(4);
     if state.rows.is_empty() {
         list = list.push(text(tr("none")).size(11));
     }
+    let selected = |name: &str| !state.creating && !state.creating_volume && state.selected.as_deref() == Some(name);
     for r in &state.rows {
-        list = list.push(list_button(r.name.clone(), !state.creating && state.selected.as_deref() == Some(r.name.as_str()), SurfaceMsg::Select(r.name.clone())));
+        list = list.push(list_button(r.name.clone(), selected(&r.name), SurfaceMsg::Select(r.name.clone())));
     }
     list = list.push(Space::new().height(8)).push(list_button(format!("+ {}", tr("new")), state.creating, SurfaceMsg::New));
+    list = list.push(Space::new().height(12)).push(section_label(tr("volumes").into()));
+    for v in &state.volumes {
+        list = list.push(list_button(v.name.clone(), selected(&v.name), SurfaceMsg::Select(v.name.clone())));
+    }
+    if state.rows.is_empty() {
+        list = list.push(text(tr("vol-none")).size(11));
+    } else {
+        list = list.push(Space::new().height(8)).push(list_button(format!("+ {}", tr("vol-new")), state.creating_volume, SurfaceMsg::NewVolume));
+    }
 
-    let right: Element<'_, Message> = match state.rows.iter().find(|r| !state.creating && state.selected.as_deref() == Some(r.name.as_str())) {
-        Some(r) => surface_view(state, r),
-        None => new_form(state),
+    let right: Element<'_, Message> = if state.creating_volume {
+        volume_form(state)
+    } else if let Some(r) = state.rows.iter().find(|r| selected(&r.name)) {
+        surface_view(state, r)
+    } else if let Some(v) = state.volumes.iter().find(|v| selected(&v.name)) {
+        volume_view(state, v)
+    } else {
+        new_form(state)
     };
     let note: Element<'_, Message> = match &state.note {
         Some((ok, t)) => text(t.clone()).size(11).style(if *ok { text::success } else { text::danger }).into(),
@@ -394,7 +571,10 @@ pub(crate) const KEYS: &[&str] = &[
     "duplicates", "dup-first", "dup-last", "dup-average", "style", "interval", "major", "base", "smooth", "smooth-none", "show",
     "show-tin", "show-border", "show-major", "show-minor", "create", "properties", "points", "triangles", "elevations", "area-2d",
     "area-3d", "source", "zoom", "erase", "apply", "pick-title", "filter-points", "show-edges", "analysis", "analysis-kind",
-    "analysis-none", "analysis-elevation", "analysis-slope", "bands", "slopes", "legend", "legend-area",
+    "analysis-none", "analysis-elevation", "analysis-slope", "bands", "slopes", "legend", "legend-area", "volumes", "vol-none",
+    "vol-new", "vol-base", "vol-compare", "vol-level-choice", "vol-level", "vol-note", "vol-interval", "vol-show-cut",
+    "vol-show-fill", "vol-show-contours", "vol-create", "vol-properties", "vol-results", "vol-cut", "vol-fill", "vol-net",
+    "vol-area", "vol-dz", "vol-apply",
 ];
 
 #[cfg(test)]

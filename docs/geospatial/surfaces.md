@@ -256,6 +256,7 @@ capas propias, así que se pueden apagar o colorear por capa:
 |---|---|
 | Administrador de superficies | `GEOSURFACE` |
 | Superficie desde CSV | `GEOSURFACE NEW` |
+| Volumen desmonte/terraplén (S5) | `GEOSURFACE VOLUME` (abre el diálogo en *Nuevo volumen*) |
 | Informe de superficies | `GEOSURFACE ?` |
 
 Los iconos son propios (`assets/icons/geo/geo_surface*.svg`), con el estilo
@@ -408,7 +409,130 @@ Con el levantamiento de 2400 puntos de Boca del Río sobre CARTO Voyager:
 | DWG y DXF: análisis y sombreados se conservan; la barra de estado da la pendiente | `app::geo_surface` |
 | Diálogo: elegir análisis, aplicar, leyenda que suma el 100 % | `app::geo_surface` |
 
-## 10. Limitaciones
+## 10. Volúmenes (Fase S5)
+
+Equivale a la **superficie de volumen TIN** de Civil 3D: compara una superficie
+**base** (terreno existente) con una **comparación**, que puede ser otra
+superficie (proyecto, levantamiento posterior) o una **cota fija**
+(explanada, plataforma).
+
+### Motor (`ocs_geo::surface::volumes`)
+
+| Función | Resultado |
+|---|---|
+| `Tin::difference(Reference::Surface(&otra))` | Superficie de diferencias `Δz = comparación − base` sobre la zona que cubren las dos; `None` si no se solapan |
+| `Tin::difference(Reference::Elevation(z))` | Lo mismo frente a un plano horizontal a la cota `z` |
+| `Tin::cut_fill()` | `Volumes { cut, fill, cut_area, fill_area, area_2d, min_dz, max_dz }` y `net()` = terraplén − desmonte |
+| `Tin::cut_fill_bands()` | Las regiones de desmonte y terraplén, como contornos cerrados para un sombreado |
+
+**Cálculo exacto, sin rejilla**:
+- Cada triángulo de la base se recorta con los triángulos de la comparación
+  que lo tocan (índice espacial). Las dos superficies son planas en cada
+  trozo, así que Δz es exactamente lineal en él.
+- Los trozos se sueldan por posición en una TIN normal: la de diferencias.
+  Sus cotas son Δz, así que la consulta de cota devuelve Δz y sus curvas de
+  nivel son líneas de igual desmonte o terraplén.
+- **Desmonte** = volumen donde Δz < 0 (la comparación queda por debajo de la
+  base). **Terraplén** = volumen donde Δz > 0. Los triángulos que corta la
+  línea Δz = 0 se dividen por ella, y cada parte se integra de forma exacta.
+- Todo se calcula relativo a una esquina de cada triángulo, para que las
+  coordenadas UTM no pierdan precisión.
+
+### Comando
+
+```text
+GEOSURFACE VOLUME nombre base comparación [INTERVAL m] [SHOW CUT,FILL,BORDER,CONTOURS]
+GEOSURFACE VOLUME Movimiento Terreno Proyecto INTERVAL 0.5
+GEOSURFACE VOLUME Explanada Terreno 6,5
+GEOSURFACE REBUILD Movimiento [INTERVAL m] [SHOW …]
+GEOSURFACE ERASE Movimiento        GEOSURFACE ? Movimiento
+```
+
+- La comparación es una superficie del dibujo o, si no existe ninguna con
+  ese nombre, un número (la cota; se admite la coma decimal).
+- `INTERVAL` es la separación de las curvas de Δz (0 = ninguna). `SHOW`
+  admite `CUTFILL`, que equivale a `CUT,FILL`.
+- `REBUILD` recalcula con las superficies **actuales**. Si cambia el
+  proyecto, basta con reconstruir el volumen. Cada orden es un solo paso
+  de deshacer.
+- Superficies y volúmenes comparten los nombres: no puede haber una
+  superficie y un volumen que se llamen igual.
+- La línea de comandos informa del desmonte y el terraplén (m³ y m²), el
+  neto, el área comparada y el rango de Δz.
+
+### En el dibujo
+
+| Capa | Contenido |
+|---|---|
+| `SURF-<nombre>-CUT` | Sombreado sólido **rojo** del desmonte, con un 45 % de transparencia |
+| `SURF-<nombre>-FILL` | Sombreado sólido **azul** del terraplén, con un 45 % de transparencia |
+| `SURF-<nombre>-BORDER` | Borde de la zona comparada |
+| `SURF-<nombre>-DZ` | Curvas de igual Δz cada `INTERVAL` |
+
+Todo es plano, a la cota mínima de la base. Las entidades llevan el
+XDATA `OCS_SURFACE` = nombre, como las de las superficies.
+
+**Definición**: un XRECORD en el mismo diccionario `OCS_SURFACES`,
+etiquetado `OCS_VOLUME`. Contiene la base, la comparación, el estilo y los
+**últimos resultados**, para que cualquier lector del archivo vea los
+volúmenes.
+
+| Código | Valor | Código | Valor |
+|---|---|---|---|
+| 1 | `OCS_VOLUME` | 44 | Cota de comparación |
+| 90 | Versión | 45 / 46 | Desmonte / terraplén |
+| 300 | Nombre | 47 / 48 | Área en desmonte / en terraplén |
+| 305 | Superficie base | 49 | Área comparada |
+| 306 | Superficie de comparación (vacía si es una cota) | 50 / 51 | Δz mínimo / máximo |
+| 70 | 0 = superficie, 1 = cota | 72 | Componentes `SHOW` |
+| 42 | Intervalo de Δz | | |
+
+La TIN de diferencias no se guarda: se calcula al usarla y se guarda en
+caché, igual que las superficies.
+
+### Barra de estado y diálogo
+
+- Sobre un volumen, la barra de estado añade Δz con signo:
+  `Z 8.123 · 2.1 % Terreno · ΔZ -1.234 Movimiento`.
+- El diálogo *Superficies* tiene una sección **Superficies de volumen**:
+  - una lista de volúmenes y el botón *+ Nuevo volumen*;
+  - el formulario de nuevo volumen: nombre, superficie base, comparación
+    (otra superficie o *Cota fija…*), intervalo de Δz y componentes;
+  - para el volumen seleccionado: desmonte y terraplén con su color, volumen
+    y área, el neto, el área comparada y el Δz mínimo y máximo, con los
+    botones *Ir a*, *Borrar* y *Recalcular*.
+
+### Comprobación en la aplicación real
+
+Terreno: los 2400 puntos de Boca del Río. Proyecto: una plataforma de
+500 × 350 m (315 puntos, de 6,5 a 7,5 con pendiente hacia el este), sobre
+CARTO Voyager.
+
+| Volumen | Desmonte | Terraplén | Neto | Área comparada |
+|---|---|---|---|---|
+| `Movimiento` (Terreno → Proyecto) | 156 142,61 m³ en 90 250,7 m² | 51 676,37 m³ en 84 749,3 m² | −104 466,24 m³ | 175 000,0 m² (toda la plataforma) |
+| `Explanada` (Terreno → cota 6,5) | 249 127,15 m³ en 207 609,5 m² | 196 840,63 m³ en 150 211,3 m² | −52 286,51 m³ | 357 820,9 m² (todo el terreno) |
+
+- Las áreas de desmonte y terraplén suman exactamente el área comparada.
+- En planta, el montículo queda en desmonte (rojo), rodeado por el
+  terraplén (azul), con las curvas de Δz cada 0,5.
+- Contra la cota 6,5, la zona baja del oeste queda en terraplén, y el
+  montículo y el este, que es más alto, en desmonte.
+- `GEOSURFACE ?` lista los volúmenes con sus resultados.
+
+### Pruebas (S5)
+
+| Prueba | Dónde |
+|---|---|
+| Plano contra cota: desmonte = terraplén = 6250 exactos; solo cuenta la zona solapada y es exacto entre planos; superficies curvas comparadas con un muestreo fino (±0,2 %); intercambiar las superficies intercambia desmonte y terraplén; una superficie consigo misma da 0; superficies separadas dan `None` | `ocs_geo::surface::volumes` |
+| Volumen entre dos superficies CSV: resultados del motor, área solapada de 8000 m², sombreados cuyas áreas son las del informe, borde | `app::geo_surface` |
+| Contra cota: el neto es igual a la integral `z·A − V` | `app::geo_surface` |
+| `REBUILD` cambia el estilo; deshacer en un paso; con el proyecto 1 m más alto, el neto crece 8000 m³; `ERASE` deja las superficies | `app::geo_surface` |
+| Errores: misma superficie, base o comparación que no existen, nombre ocupado, `INTERVAL` o `SHOW` no válidos, superficies sin solape | `app::geo_surface` |
+| DWG y DXF: definición y dibujo idénticos; la barra de estado da Δz; al recalcular sale lo mismo | `app::geo_surface` |
+| Diálogo: botón de la cinta, volumen entre superficies y contra cota, cambio de estilo, borrar, errores | `app::geo_surface` |
+
+## 11. Limitaciones
 
 - Sin **líneas de rotura**. Las fuentes acordadas son solo archivos CSV, pero
   `spade` las admite si más adelante se añaden polilíneas del dibujo.
@@ -418,4 +542,8 @@ Con el levantamiento de 2400 puntos de Boca del Río sobre CARTO Voyager:
 - Las curvas de nivel no se suavizan (fase S3, como opción de estilo).
 - Una superficie muy grande (cientos de miles de puntos) ocupa mucho en el
   archivo, porque guarda sus puntos y sus mallas, y se dibuja como
-  entidades normales. El dibujo en GPU propio es la fase S5.
+  entidades normales. Un dibujo propio en GPU para superficies muy grandes
+  queda propuesto como fase aparte (S6): toca el motor de dibujo del núcleo.
+- Los volúmenes no se recalculan solos al cambiar sus superficies: hay que
+  usar `GEOSURFACE REBUILD` sobre el volumen, como «Reconstruir» en Civil 3D.
+- Volúmenes en unidades del dibujo al cubo (m³ con un SRC en metros).

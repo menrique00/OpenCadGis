@@ -7,6 +7,7 @@ pub(super) fn message_attribute(source: &str) -> Option<(&'static str, &'static 
         "Surface\nManager" => Some(("geo-ribbon", "surface-manager")),
         "Surface from CSV" => Some(("geo-ribbon", "surface-new")),
         "Surface Report" => Some(("geo-ribbon", "surface-report")),
+        "Cut/Fill Volume" => Some(("geo-ribbon", "surface-volume")),
         "Carto Voyager" => Some(("geo-ribbon", "carto-voyager")),
         "Esri Topo" => Some(("geo-ribbon", "esri-topo")),
         "Geospatial" => Some(("geo-ribbon", "tab")),

@@ -35,18 +35,18 @@ pub fn equal_breaks(low: f64, high: f64, n: usize) -> Vec<f64> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Key {
+pub(super) enum Key {
     Vertex(u32),
     /// Where level `k` crosses mesh edge (a, b), a < b.
     Cross(u32, u32, u32),
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Pt {
-    key: Key,
-    x: f64,
-    y: f64,
-    z: f64,
+pub(super) struct Pt {
+    pub(super) key: Key,
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) z: f64,
 }
 
 /// The mesh edge a polygon side lies on.
@@ -59,7 +59,7 @@ fn mesh_edge(p: Key, q: Key) -> Option<(u32, u32)> {
 }
 
 /// Keeps the part of `poly` where `sign · (z − level) ≥ 0`.
-fn clip(poly: &[Pt], level: f64, level_index: u32, sign: f64) -> Vec<Pt> {
+pub(super) fn clip(poly: &[Pt], level: f64, level_index: u32, sign: f64) -> Vec<Pt> {
     let inside = |p: &Pt| sign * (p.z - level) >= 0.0;
     let mut out = Vec::with_capacity(poly.len() + 2);
     for k in 0..poly.len() {
@@ -85,7 +85,7 @@ fn clip(poly: &[Pt], level: f64, level_index: u32, sign: f64) -> Vec<Pt> {
     out
 }
 
-fn shoelace(poly: &[Pt]) -> f64 {
+pub(super) fn shoelace(poly: &[Pt]) -> f64 {
     let n = poly.len();
     (0..n).map(|k| poly[k].x * poly[(k + 1) % n].y - poly[(k + 1) % n].x * poly[k].y).sum::<f64>() / 2.0
 }
@@ -179,7 +179,7 @@ fn drop_collinear(ring: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
 }
 
 impl Tin {
-    fn triangle_pts(&self, t: &[u32; 3]) -> Vec<Pt> {
+    pub(super) fn triangle_pts(&self, t: &[u32; 3]) -> Vec<Pt> {
         t.iter()
             .map(|&i| {
                 let v = self.vertices[i as usize];

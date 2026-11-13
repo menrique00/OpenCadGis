@@ -490,3 +490,257 @@ fn the_dialog_sets_the_analysis_and_shows_its_legend() {
     let _ = app.update(Message::GeoSurface(M::Apply));
     assert_eq!(app.geo.surface_panel.as_ref().unwrap().rows[0].legend.len(), 3);
 }
+
+// ── Phase S5: volume surfaces ───────────────────────────────────────────
+
+use super::volume::Comparison;
+
+/// A PENZ file (no header) of an `n × n` grid with spacing `step`, starting
+/// `dx` east of the origin, elevations `f(x, y)`.
+fn penz(name: &str, n: usize, step: f64, dx: f64, f: impl Fn(f64, f64) -> f64) -> std::path::PathBuf {
+    let mut s = String::new();
+    for i in 0..n {
+        for j in 0..n {
+            let (x, y) = (dx + i as f64 * step, j as f64 * step);
+            s.push_str(&format!("{},{:.3},{:.3},{:.4}\n", i * n + j + 1, E0 + x, N0 + y, f(x, y)));
+        }
+    }
+    let p = temp(name);
+    std::fs::write(&p, s).unwrap();
+    p
+}
+
+/// Ground (the mound of [`pnezd`], 100 × 100 m) and a sloping platform
+/// design on a coarser grid shifted 20 m east (overlap 80 × 100 m).
+fn ground_and_design(app: &mut OpenCADStudio, tag: &str) {
+    let ground = pnezd(&format!("vol_ground_{tag}.csv"), 21);
+    let design = penz(&format!("vol_design_{tag}.csv"), 11, 10.0, 20.0, |x, _| 11.0 + 0.01 * x);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Terreno \"{}\"", ground.display()));
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Proyecto \"{}\" FORMAT PENZ", design.display()));
+    assert_eq!(errors(app), "");
+}
+
+fn hatch_area(h: &document::entities::Hatch) -> f64 {
+    h.paths
+        .iter()
+        .flat_map(|p| p.edges.iter())
+        .map(|e| match e {
+            document::entities::BoundaryEdge::Polyline(pl) => {
+                let v = &pl.vertices;
+                let n = v.len();
+                (0..n).map(|k| v[k].x * v[(k + 1) % n].y - v[(k + 1) % n].x * v[k].y).sum::<f64>() / 2.0
+            }
+            _ => 0.0,
+        })
+        .sum::<f64>()
+        .abs()
+}
+
+#[test]
+fn volume_between_two_surfaces_is_stored_drawn_and_exact() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    ground_and_design(&mut app, "two");
+    let _ = app.dispatch_command("GEOSURFACE VOLUME Movimiento Terreno Proyecto");
+    assert_eq!(errors(&app), "");
+    let def = read_volume(&app.tabs[i].scene.document, "Movimiento").expect("stored");
+    assert_eq!((def.base.as_str(), def.comparison.clone()), ("Terreno", Comparison::Surface("Proyecto".into())));
+    // The results are the engine's, on the cached surfaces.
+    let tins = app.surface_tins(i);
+    let get = |n: &str| tins.iter().find(|(m, _)| m == n).unwrap().1.clone();
+    let expect = get("Terreno").difference(ocs_geo::surface::Reference::Surface(&get("Proyecto"))).unwrap().cut_fill();
+    assert_eq!(def.result, expect);
+    let r = def.result;
+    assert!((r.area_2d - 80.0 * 100.0).abs() < 1e-6, "{r:?}");
+    assert!(r.cut > 100.0 && r.fill > 100.0, "the mound is cut, the edges filled: {r:?}");
+    assert!((r.cut_area + r.fill_area - r.area_2d).abs() < 1e-6);
+    // Drawn: one cut and one fill hatch whose areas are the results, a border.
+    let h: Vec<&document::entities::Hatch> = app.tabs[i]
+        .scene
+        .document
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Hatch(h) => Some(&**h),
+            _ => None,
+        })
+        .collect();
+    let on = |l: &str| h.iter().filter(|x| x.common.layer == l).collect::<Vec<_>>();
+    assert_eq!((on("SURF-Movimiento-CUT").len(), on("SURF-Movimiento-FILL").len()), (1, 1));
+    assert!((hatch_area(on("SURF-Movimiento-CUT")[0]) - r.cut_area).abs() < 1e-3);
+    assert!((hatch_area(on("SURF-Movimiento-FILL")[0]) - r.fill_area).abs() < 1e-3);
+    assert!(surface_entities(&app, "Movimiento").iter().any(|(l, _)| l == "SURF-Movimiento-BORDER"));
+    // The volume is not a surface.
+    assert!(read(&app.tabs[i].scene.document, "Movimiento").is_none());
+    assert_eq!(app.surface_tins(i).len(), 2);
+    assert_eq!(app.volume_tins(i).len(), 1);
+}
+
+#[test]
+fn volume_against_a_level_matches_the_integral() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    let ground = pnezd("vol_level.csv", 21);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Terreno \"{}\"", ground.display()));
+    let _ = app.dispatch_command("GEOSURFACE VOLUME Explanada Terreno 11,5 INTERVAL 0.5");
+    assert_eq!(errors(&app), "");
+    let def = read_volume(&app.tabs[i].scene.document, "Explanada").unwrap();
+    assert_eq!(def.comparison, Comparison::Level(11.5));
+    // Net = integral of (11.5 - z) over the surface = 11.5 A - V(z).
+    let tin = app.surface_tins(i)[0].1.clone();
+    let vz: f64 = tin
+        .triangles
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|k| tin.vertices[k as usize]);
+            let area = ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+            area * (a[2] + b[2] + c[2]) / 3.0
+        })
+        .sum();
+    let net = 11.5 * tin.stats().area_2d - vz;
+    assert!((def.result.net() - net).abs() < 1e-6 * net.abs().max(1.0), "{} vs {net}", def.result.net());
+    // INTERVAL draws lines of equal dz.
+    assert!(surface_entities(&app, "Explanada").iter().any(|(l, _)| l == "SURF-Explanada-DZ"));
+}
+
+#[test]
+fn volume_rebuild_restyles_follows_the_surfaces_and_undoes_in_one_step() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    ground_and_design(&mut app, "rebuild");
+    let _ = app.dispatch_command("GEOSURFACE VOLUME V Terreno Proyecto");
+    let first = read_volume(&app.tabs[i].scene.document, "V").unwrap();
+    let n = surface_entities(&app, "V").len();
+    let _ = app.dispatch_command("GEOSURFACE REBUILD V INTERVAL 0.25 SHOW CUTFILL,CONTOURS");
+    assert_eq!(errors(&app), "");
+    let ents = surface_entities(&app, "V");
+    assert!(ents.iter().any(|(l, _)| l == "SURF-V-DZ") && !ents.iter().any(|(l, _)| l == "SURF-V-BORDER"));
+    let _ = app.update(Message::Undo);
+    assert_eq!(surface_entities(&app, "V").len(), n);
+    assert_eq!(read_volume(&app.tabs[i].scene.document, "V").unwrap(), first);
+    // The design changes (a platform 1 m higher): REBUILD recomputes from it.
+    let higher = penz("vol_design_higher.csv", 11, 10.0, 20.0, |x, _| 12.0 + 0.01 * x);
+    let _ = app.dispatch_command("GEOSURFACE ERASE Proyecto");
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Proyecto \"{}\" FORMAT PENZ", higher.display()));
+    let _ = app.dispatch_command("GEOSURFACE REBUILD V");
+    assert_eq!(errors(&app), "");
+    let again = read_volume(&app.tabs[i].scene.document, "V").unwrap().result;
+    // One metre higher over 8 000 m2: the net grows by 8 000 m3.
+    assert!((again.net() - first.result.net() - 8000.0).abs() < 1e-6, "{again:?}");
+    // Erase the volume: its drawing goes, the surfaces stay.
+    let _ = app.dispatch_command("GEOSURFACE ERASE V");
+    assert!(read_volume(&app.tabs[i].scene.document, "V").is_none() && surface_entities(&app, "V").is_empty());
+    assert_eq!(read_all(&app.tabs[i].scene.document).len(), 2);
+}
+
+#[test]
+fn volume_mistakes_are_reported() {
+    let mut app = fresh();
+    ground_and_design(&mut app, "bad");
+    for (cmd, what) in [
+        ("GEOSURFACE VOLUME V Terreno Terreno", "same surface"),
+        ("GEOSURFACE VOLUME V Nada Proyecto", "no base"),
+        ("GEOSURFACE VOLUME V Terreno Nada", "no comparison"),
+        ("GEOSURFACE VOLUME Terreno Terreno Proyecto", "name taken"),
+        ("GEOSURFACE VOLUME V Terreno Proyecto INTERVAL -1", "bad interval"),
+        ("GEOSURFACE VOLUME V Terreno Proyecto SHOW FOO", "bad show"),
+    ] {
+        app.command_line.last_error = None;
+        let n = app.tabs[app.active_tab].scene.document.entities().count();
+        let _ = app.dispatch_command(cmd);
+        assert!(!errors(&app).is_empty(), "{what}");
+        assert_eq!(app.tabs[app.active_tab].scene.document.entities().count(), n, "{what}: nothing drawn");
+    }
+    // Too few words: the usage, nothing drawn.
+    let n = app.tabs[app.active_tab].scene.document.entities().count();
+    let _ = app.dispatch_command("GEOSURFACE VOLUME V Terreno");
+    assert_eq!(app.tabs[app.active_tab].scene.document.entities().count(), n);
+    // A surface can not take a volume's name.
+    let _ = app.dispatch_command("GEOSURFACE VOLUME V Terreno Proyecto");
+    app.command_line.last_error = None;
+    let f = pnezd("vol_bad_again.csv", 5);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE V \"{}\"", f.display()));
+    assert!(!errors(&app).is_empty());
+    assert!(read_volume(&app.tabs[app.active_tab].scene.document, "V").is_some());
+    // Disjoint surfaces.
+    let far = penz("vol_far.csv", 5, 10.0, 5000.0, |_, _| 0.0);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Lejos \"{}\" FORMAT PENZ", far.display()));
+    app.command_line.last_error = None;
+    let _ = app.dispatch_command("GEOSURFACE VOLUME W Terreno Lejos");
+    assert!(!errors(&app).is_empty() && read_volume(&app.tabs[app.active_tab].scene.document, "W").is_none());
+}
+
+#[test]
+fn volumes_survive_dwg_and_dxf_and_the_status_shows_dz() {
+    for ext in ["dwg", "dxf"] {
+        let mut app = fresh();
+        ground_and_design(&mut app, ext);
+        let _ = app.dispatch_command("GEOSURFACE VOLUME Mov Terreno Proyecto INTERVAL 0.5");
+        let before = read_volume(&app.tabs[app.active_tab].scene.document, "Mov").unwrap();
+        let n = surface_entities(&app, "Mov").len();
+        let path = temp(&format!("volume.{ext}"));
+        let r = app.automation_op(&serde_json::json!({"op": "save", "path": path}).to_string());
+        assert_eq!(r["ok"], true, "{r}");
+        let mut back = OpenCADStudio::new_for_test();
+        let r = back.automation_op(&serde_json::json!({"op": "open", "path": path}).to_string());
+        assert_eq!(r["ok"], true, "{r}");
+        let i = back.active_tab;
+        assert_eq!(read_volume(&back.tabs[i].scene.document, "Mov").expect(ext), before, "{ext}");
+        assert_eq!(surface_entities(&back, "Mov").len(), n, "{ext}");
+        // The status bar: the surface elevation, then the volume's dz.
+        let at = glam::DVec3::new(E0 + 50.0, N0 + 50.0, 0.0);
+        let (label, _) = back.geo_status_with_cursor(i, at).unwrap();
+        let label: String = label.chars().filter(|c| !matches!(c, '\u{2068}' | '\u{2069}')).collect();
+        let tins = back.surface_tins(i);
+        let z = |n: &str| tins.iter().find(|(m, _)| m == n).unwrap().1.elevation_at(at.x, at.y).unwrap();
+        let dz = z("Proyecto") - z("Terreno");
+        assert!(label.contains("Terreno") && label.contains(&volume::signed(dz)) && label.ends_with("Mov"), "{ext}: {label}");
+        // Recomputing the reopened volume gives the same results.
+        let _ = back.dispatch_command("GEOSURFACE REBUILD Mov");
+        assert_eq!(read_volume(&back.tabs[i].scene.document, "Mov").unwrap(), before, "{ext}: recomputed");
+    }
+}
+
+#[test]
+fn the_dialog_computes_shows_and_erases_volumes() {
+    use crate::ui::window::geo_surface::{CompareChoice, SurfaceMsg as M};
+    let mut app = fresh();
+    let i = app.active_tab;
+    ground_and_design(&mut app, "dialog");
+    // The ribbon's command opens the dialog on the new-volume form.
+    let _ = app.dispatch_command("GEOSURFACE VOLUME");
+    assert_eq!(app.active_modal, Some(crate::app::ModalKind::GeoSurface));
+    let st = app.geo.surface_panel.as_ref().unwrap();
+    assert!(st.creating_volume && !st.creating);
+    assert_eq!((st.vol_base.as_deref(), st.vol_compare.clone()), (Some("Terreno"), Some(CompareChoice(Some("Proyecto".into())))));
+    let _ = app.update(Message::GeoSurface(M::VolName("Balance".into())));
+    let _ = app.update(Message::GeoSurface(M::VolInterval("1".into())));
+    let _ = app.update(Message::GeoSurface(M::VolShow(volume::SHOW_CONTOURS, true)));
+    let _ = app.update(Message::GeoSurface(M::VolCreate));
+    let st = app.geo.surface_panel.as_ref().unwrap();
+    assert_eq!(st.note.as_ref().map(|n| n.0), Some(true), "{:?}", st.note);
+    assert_eq!((st.selected.as_deref(), st.creating_volume), (Some("Balance"), false));
+    assert_eq!(st.volumes.len(), 1);
+    let row = &st.volumes[0];
+    let def = read_volume(&app.tabs[i].scene.document, "Balance").unwrap();
+    assert_eq!((row.cut, row.fill, row.comparison.as_str()), (def.result.cut, def.result.fill, "Proyecto"));
+    assert!(surface_entities(&app, "Balance").iter().any(|(l, _)| l == "SURF-Balance-DZ"));
+    // Against a level, from the form.
+    let _ = app.update(Message::GeoSurface(M::NewVolume));
+    let _ = app.update(Message::GeoSurface(M::VolName("Plataforma".into())));
+    let _ = app.update(Message::GeoSurface(M::VolCompare(CompareChoice(None))));
+    let _ = app.update(Message::GeoSurface(M::VolLevel("12,25".into())));
+    let _ = app.update(Message::GeoSurface(M::VolCreate));
+    assert_eq!(app.geo.surface_panel.as_ref().unwrap().note.as_ref().map(|n| n.0), Some(true));
+    assert_eq!(read_volume(&app.tabs[i].scene.document, "Plataforma").unwrap().comparison, Comparison::Level(12.25));
+    // Restyle the selected volume, then erase it.
+    let _ = app.update(Message::GeoSurface(M::VolShow(volume::SHOW_VBORDER, false)));
+    let _ = app.update(Message::GeoSurface(M::VolApply));
+    assert_eq!(read_volume(&app.tabs[i].scene.document, "Plataforma").unwrap().show & volume::SHOW_VBORDER, 0);
+    let _ = app.update(Message::GeoSurface(M::Erase));
+    assert!(read_volume(&app.tabs[i].scene.document, "Plataforma").is_none());
+    assert_eq!(app.geo.surface_panel.as_ref().unwrap().volumes.len(), 1);
+    // A missing name is reported.
+    let _ = app.update(Message::GeoSurface(M::NewVolume));
+    let _ = app.update(Message::GeoSurface(M::VolCreate));
+    assert_eq!(app.geo.surface_panel.as_ref().unwrap().note.as_ref().map(|n| n.0), Some(false));
+}
