@@ -872,6 +872,9 @@ impl OpenCADStudio {
         if let Some(t) = self.dispatch_geo_panel(cmd, i) {
             return Some(t);
         }
+        if let Some(t) = self.dispatch_geo_surface(cmd, i) {
+            return Some(t);
+        }
         if let Some(t) = self.dispatch_display(cmd, i) {
             return Some(t);
         }

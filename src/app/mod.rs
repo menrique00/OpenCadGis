@@ -97,6 +97,7 @@ mod geo_georef;
 mod geo_gis;
 mod geo_tools;
 mod geo_panel;
+mod geo_surface;
 mod geo_validation;
 #[cfg(test)]
 mod qselect_tests;

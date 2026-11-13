@@ -88,7 +88,7 @@ fn parse_degrees(s: &str) -> Option<f64> {
 pub(crate) fn takes_inline_arguments(verb: &str) -> bool {
     const VERBS: &[&str] = &[
         "GEOCRS", "GEOMAP", "GEOZOOM", "GEOCACHE", "GEOREF", "GEOINFO", "GEOIMPORT", "GEOATTR", "GEOEXPORT", "GEOIMAGE", "GEOGRID",
-        "GEOLAYERS", "GEOLOCATE",
+        "GEOLAYERS", "GEOLOCATE", "GEOSURFACE",
     ];
     VERBS.iter().any(|v| v.eq_ignore_ascii_case(verb))
 }

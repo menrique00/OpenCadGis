@@ -1,0 +1,234 @@
+use super::*;
+use crate::app::Message;
+
+const E0: f64 = 800_000.0;
+const N0: f64 = 2_117_000.0;
+
+fn fresh() -> OpenCADStudio {
+    let mut app = OpenCADStudio::new_for_test();
+    app.automation_op(r#"{"op":"new"}"#);
+    app
+}
+
+fn temp(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ocs_surface_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join(name)
+}
+
+/// A PNEZD file of an `n × n` grid (spacing 5 m) on a tilted plane with a
+/// mound, at UTM 14N magnitudes.
+fn pnezd(name: &str, n: usize) -> std::path::PathBuf {
+    let mut s = String::new();
+    let mut k = 1;
+    for i in 0..n {
+        for j in 0..n {
+            let (x, y) = (i as f64 * 5.0, j as f64 * 5.0);
+            let z = 10.0 + 0.02 * x + 0.01 * y + 4.0 * (-((x - 50.0).powi(2) + (y - 50.0).powi(2)) / 800.0).exp();
+            s.push_str(&format!("{k},{:.3},{:.3},{:.3},TN\n", N0 + y, E0 + x, z));
+            k += 1;
+        }
+    }
+    let p = temp(name);
+    std::fs::write(&p, s).unwrap();
+    p
+}
+
+fn surface_entities(app: &OpenCADStudio, name: &str) -> Vec<(String, &'static str)> {
+    app.tabs[app.active_tab]
+        .scene
+        .document
+        .entities()
+        .filter(|e| drawn_by(&app.tabs[app.active_tab].scene.document, name).contains(&e.common().handle))
+        .map(|e| {
+            let kind = match e {
+                EntityType::PolyfaceMesh(_) => "mesh",
+                EntityType::Polyline3D(_) => "border",
+                EntityType::LwPolyline(_) => "contour",
+                _ => "other",
+            };
+            (e.common().layer.clone(), kind)
+        })
+        .collect()
+}
+
+fn errors(app: &OpenCADStudio) -> String {
+    app.command_line.last_error.clone().unwrap_or_default()
+}
+
+#[test]
+fn create_from_pnezd_stores_and_draws_the_surface() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    let _ = app.dispatch_command("GEOCRS 32614");
+    let file = pnezd("terreno.csv", 21);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Terreno \"{}\" INTERVAL 0.5 MAJOR 4 MAXEDGE 20", file.display()));
+    assert_eq!(errors(&app), "");
+    let def = read(&app.tabs[i].scene.document, "Terreno").expect("stored");
+    assert_eq!(def.points.len(), 441);
+    assert_eq!((def.format.as_str(), def.interval, def.major_every, def.max_edge_length), ("PNEZD", 0.5, 4, Some(20.0)));
+    // Points are the file's (E, N) in drawing coordinates, untouched.
+    assert!(def.points.iter().any(|p| p[0] == E0 + 5.0 && p[1] == N0 + 10.0));
+    let ents = surface_entities(&app, "Terreno");
+    assert_eq!(ents.iter().filter(|e| e.1 == "mesh").count(), 1);
+    assert_eq!(ents.iter().filter(|e| e.1 == "border").count(), 1, "one closed border");
+    assert!(ents.iter().filter(|e| e.1 == "contour").count() > 10);
+    assert!(ents.iter().all(|(l, _)| l.starts_with("SURF-Terreno-")));
+    assert!(ents.iter().any(|(l, k)| l == "SURF-Terreno-MAJOR" && *k == "contour"));
+    // The mesh holds every triangle.
+    let mesh = app.tabs[i].scene.document.entities().find_map(|e| match e {
+        EntityType::PolyfaceMesh(m) if m.common.layer == "SURF-Terreno-TIN" => Some(m),
+        _ => None,
+    });
+    assert_eq!(mesh.unwrap().faces.len(), 800);
+    // Contours carry their elevation.
+    assert!(app.tabs[i].scene.document.entities().any(|e| matches!(e, EntityType::LwPolyline(p) if p.common.layer == "SURF-Terreno-MAJOR" && p.elevation == 12.0)));
+    let _ = app.dispatch_command("GEOSURFACE ? Terreno");
+    assert_eq!(errors(&app), "");
+}
+
+#[test]
+fn longitude_latitude_points_give_the_drawing_its_utm_zone() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    let p = temp("ll.csv");
+    std::fs::write(&p, "lon,lat,z\n-96.140,19.130,10\n-96.139,19.130,11\n-96.140,19.131,12\n-96.139,19.131,13\n").unwrap();
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE LL \"{}\"", p.display()));
+    assert_eq!(errors(&app), "");
+    assert_eq!(app.drawing_crs(i).0.map(|d| d.id).as_deref(), Some("EPSG:32614"));
+    let def = read(&app.tabs[i].scene.document, "LL").unwrap();
+    assert!(def.points.iter().all(|p| (800_000.0..801_000.0).contains(&p[0]) && (2_117_000.0..2_118_000.0).contains(&p[1])), "{:?}", def.points);
+    assert_eq!(def.points[0][2], 10.0, "elevations unchanged");
+}
+
+#[test]
+fn rebuild_changes_options_and_undo_restores_one_step() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    let file = pnezd("rebuild.csv", 15);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE S \"{}\" INTERVAL 1", file.display()));
+    let before = surface_entities(&app, "S").len();
+    let _ = app.dispatch_command("GEOSURFACE REBUILD S INTERVAL 0.25 MAJOR 0");
+    assert_eq!(errors(&app), "");
+    let after = surface_entities(&app, "S");
+    assert!(after.len() > before, "more contours");
+    assert!(!after.iter().any(|(l, _)| l == "SURF-S-MAJOR"), "no major contours");
+    assert_eq!(read(&app.tabs[i].scene.document, "S").unwrap().interval, 0.25);
+    let _ = app.update(Message::Undo);
+    assert_eq!(surface_entities(&app, "S").len(), before);
+    assert_eq!(read(&app.tabs[i].scene.document, "S").unwrap().interval, 1.0);
+}
+
+#[test]
+fn erase_removes_everything_and_undo_brings_it_back() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    let file = pnezd("erase.csv", 8);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE E \"{}\"", file.display()));
+    let n = surface_entities(&app, "E").len();
+    let _ = app.dispatch_command("GEOSURFACE ERASE E");
+    assert!(read(&app.tabs[i].scene.document, "E").is_none());
+    assert!(surface_entities(&app, "E").is_empty());
+    let _ = app.update(Message::Undo);
+    assert!(read(&app.tabs[i].scene.document, "E").is_some());
+    assert_eq!(surface_entities(&app, "E").len(), n);
+}
+
+#[test]
+fn surfaces_survive_saving_dwg_and_dxf_exactly() {
+    for ext in ["dwg", "dxf"] {
+        let mut app = fresh();
+        let file = pnezd(&format!("save_{ext}.csv"), 12);
+        let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Obra \"{}\" INTERVAL 0.5", file.display()));
+        let before = read(&app.tabs[app.active_tab].scene.document, "Obra").unwrap();
+        let n = surface_entities(&app, "Obra").len();
+        let path = temp(&format!("surface.{ext}"));
+        let r = app.automation_op(&serde_json::json!({"op": "save", "path": path}).to_string());
+        assert_eq!(r["ok"], true, "{r}");
+        let mut back = OpenCADStudio::new_for_test();
+        let r = back.automation_op(&serde_json::json!({"op": "open", "path": path}).to_string());
+        assert_eq!(r["ok"], true, "{r}");
+        let after = read(&back.tabs[back.active_tab].scene.document, "Obra").expect(ext);
+        assert_eq!(after, before, "{ext}: definition");
+        assert_eq!(surface_entities(&back, "Obra").len(), n, "{ext}: drawing");
+        // Rebuilding the reopened surface gives the same drawing.
+        let _ = back.dispatch_command("GEOSURFACE REBUILD Obra");
+        assert_eq!(surface_entities(&back, "Obra").len(), n, "{ext}: rebuilt");
+    }
+}
+
+#[test]
+fn large_surfaces_split_into_meshes_within_the_format_limit() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    let file = pnezd("large.csv", 200); // 40 000 points
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Big \"{}\" INTERVAL 1", file.display()));
+    assert_eq!(errors(&app), "");
+    let meshes: Vec<&PolyfaceMesh> = app.tabs[i]
+        .scene
+        .document
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::PolyfaceMesh(m) => Some(m),
+            _ => None,
+        })
+        .collect();
+    assert!(meshes.len() >= 2, "{} meshes", meshes.len());
+    assert!(meshes.iter().all(|m| m.vertices.len() <= MAX_MESH_VERTICES));
+    let faces: usize = meshes.iter().map(|m| m.faces.len()).sum();
+    assert_eq!(faces, 2 * 199 * 199, "every triangle once");
+}
+
+#[test]
+fn mistakes_are_reported() {
+    let mut app = fresh();
+    let file = pnezd("bad.csv", 6);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE A \"{}\"", file.display()));
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE A \"{}\"", file.display()));
+    assert!(errors(&app).contains('A'), "exists: {}", errors(&app));
+    app.command_line.last_error = None;
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE \"a/b\" \"{}\"", file.display()));
+    assert!(!errors(&app).is_empty(), "bad name");
+    app.command_line.last_error = None;
+    let _ = app.dispatch_command("GEOSURFACE REBUILD Nope");
+    assert!(!errors(&app).is_empty(), "not found");
+    app.command_line.last_error = None;
+    let _ = app.dispatch_command("GEOSURFACE REBUILD A INTERVAL -1");
+    assert!(!errors(&app).is_empty(), "bad interval");
+    app.command_line.last_error = None;
+    let _ = app.dispatch_command("GEOSURFACE REBUILD A INTERVAL 0.0001");
+    assert!(!errors(&app).is_empty(), "too many contours");
+    app.command_line.last_error = None;
+    let _ = app.dispatch_command("GEOSURFACE CREATE B \"C:/no/such/file.csv\"");
+    assert!(!errors(&app).is_empty(), "missing file");
+    app.command_line.last_error = None;
+    let _ = app.dispatch_command("GEOSURFACE");
+    assert!(!app.command_line.last_error.as_deref().is_some_and(|e| e.contains("Unknown command")));
+}
+
+#[test]
+fn other_entities_never_move() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    app.tabs[i].scene.add_entity(EntityType::Line(document::entities::Line::from_points(
+        Vector3::new(E0 + 1.234_567, N0 + 7.654_321, 3.0),
+        Vector3::new(E0 + 50.5, N0 + 60.25, 4.0),
+    )));
+    let snapshot = |app: &OpenCADStudio| {
+        app.tabs[i]
+            .scene
+            .document
+            .entities()
+            .filter_map(|e| match e {
+                EntityType::Line(l) => Some([l.start.x, l.start.y, l.start.z, l.end.x, l.end.y, l.end.z].map(f64::to_bits)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot(&app);
+    let file = pnezd("other.csv", 10);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE T \"{}\"", file.display()));
+    let _ = app.dispatch_command("GEOSURFACE REBUILD T INTERVAL 0.5");
+    let _ = app.dispatch_command("GEOSURFACE ERASE T");
+    assert_eq!(snapshot(&app), before);
+}

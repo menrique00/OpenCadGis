@@ -17,12 +17,12 @@ pub struct CsvOptions {
     pub z: Option<String>,
 }
 
-const X_NAMES: &[&str] = &["x", "lon", "long", "lng", "longitude", "longitud", "este", "easting", "e", "coord_x", "xcoord", "utm_x", "east"];
-const Y_NAMES: &[&str] = &["y", "lat", "latitude", "latitud", "norte", "northing", "n", "coord_y", "ycoord", "utm_y", "north"];
-const Z_NAMES: &[&str] = &["z", "cota", "elev", "elevation", "elevacion", "altura", "height", "h", "alt", "altitude"];
+pub(crate) const X_NAMES: &[&str] = &["x", "lon", "long", "lng", "longitude", "longitud", "este", "easting", "e", "coord_x", "xcoord", "utm_x", "east"];
+pub(crate) const Y_NAMES: &[&str] = &["y", "lat", "latitude", "latitud", "norte", "northing", "n", "coord_y", "ycoord", "utm_y", "north"];
+pub(crate) const Z_NAMES: &[&str] = &["z", "cota", "elev", "elevation", "elevacion", "altura", "height", "h", "alt", "altitude"];
 const GEO_NAMES: &[&str] = &["lon", "long", "lng", "longitude", "longitud", "lat", "latitude", "latitud"];
 
-fn split_line(line: &str, delim: char) -> Vec<String> {
+pub(crate) fn split_line(line: &str, delim: char) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;
@@ -43,7 +43,7 @@ fn split_line(line: &str, delim: char) -> Vec<String> {
 }
 
 /// Logical records: a quoted field may span lines.
-fn records(text: &str) -> Vec<String> {
+pub(crate) fn records(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     for line in text.lines() {
@@ -65,7 +65,7 @@ fn records(text: &str) -> Vec<String> {
     out
 }
 
-fn number(s: &str, decimal_comma: bool) -> Option<f64> {
+pub(crate) fn number(s: &str, decimal_comma: bool) -> Option<f64> {
     let s = s.trim();
     let v = if decimal_comma { s.replace(',', ".") } else { s.to_string() };
     v.parse::<f64>().ok().filter(|f| f.is_finite())

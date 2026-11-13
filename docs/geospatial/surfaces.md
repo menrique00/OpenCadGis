@@ -6,7 +6,7 @@ estilo de Civil 3D. **La fuente de datos son archivos CSV.**
 | Fase | Contenido | Estado |
 |---|---|---|
 | **S1** | Motor: triangulación, filtros, consultas, curvas de nivel, estadísticas | ✅ este documento |
-| S2 | Importación CSV (con y sin cabecera: PNEZD, PENZD, ENZ…) y guardado en el DWG | pendiente |
+| **S2** | Importación CSV (con y sin cabecera: PNEZD, PENZD, ENZ…), comando `GEOSURFACE`, guardado en el DWG | ✅ |
 | S3 | Comando `GEOSURFACE`, cinta, diálogo, estilos, cota bajo el cursor | pendiente |
 | S4 | Análisis de elevación y pendiente (bandas) | pendiente |
 | S5 | Volúmenes y comparación; dibujo en GPU para superficies muy grandes | pendiente |
@@ -113,11 +113,143 @@ Todas en `crates/ocs_geo/src/surface/tests.rs`, con coordenadas UTM reales
 | Curvas de nivel cada 1 m (162 curvas) | **63 ms** |
 | 100 000 consultas de cota | **42 ms** (0,4 µs cada una) |
 
-## 3. Limitaciones (S1)
+## 3. Archivos de puntos CSV (`ocs_geo::surface::points`, Fase S2)
 
-- Sin **líneas de rotura** todavía. Las fuentes acordadas son solo archivos
-  CSV, pero `spade` las admite si más adelante se añaden polilíneas del
+`read_points(texto, PointFileOptions)` lee los formatos de Civil 3D
+(P = número de punto, N = norte, E = este, Z = cota, D = descripción):
+
+| Caso | Cómo se leen las columnas |
+|---|---|
+| **Con encabezado** | Por nombre y en cualquier orden: `x`/`este`/`easting`/`e`, `y`/`norte`/`northing`/`n`, `z`/`cota`/`elevation`, `p`/`punto`/`id`/`number`, `d`/`desc`/`descripcion`/`codigo` |
+| **Sin encabezado**, formato indicado | `PNEZD`, `PENZD`, `PNEZ`, `PENZ`, `NEZ`, `ENZ` (= `XYZ`), `NEZD`, `ENZD` |
+| **Sin encabezado**, automático | 3 columnas → ENZ; 4 → PNEZ (ENZD si la 4.ª es texto); 5 o más → PNEZD |
+
+- **Separador** detectado en la primera línea: tabulador, `;` o `|` (si dan
+  3 o más columnas), después coma y, si no, espacios. Con `;` o tabulador se
+  admite la **coma decimal** (`800878,9`).
+- Separado por espacios, una descripción con espacios se conserva entera
+  (`BORDE DE CALLE`).
+- Las líneas que empiezan por `#` son comentarios. Las filas sin este, norte
+  o cota numéricos **se omiten y se informa de su número de línea**.
+- `geographic` indica si todos los valores caben en ±180 / ±90, es decir,
+  si parecen longitud/latitud.
+
+## 4. Comando `GEOSURFACE` (Fase S2)
+
+| Entrada | Efecto |
+|---|---|
+| `GEOSURFACE CREATE nombre "archivo.csv" [opciones]` | Lee los puntos, crea la superficie y la dibuja |
+| `GEOSURFACE REBUILD nombre [opciones]` | La vuelve a crear desde sus puntos guardados; las opciones pueden cambiar |
+| `GEOSURFACE ERASE nombre` | Borra la superficie y su dibujo |
+| `GEOSURFACE ?` · `GEOSURFACE ? nombre` | Lista las superficies con puntos, triángulos, cotas, área e intervalo |
+
+| Opción | Valores | Por defecto |
+|---|---|---|
+| `FORMAT` | `AUTO`, `PNEZD`, `PENZD`, `PNEZ`, `PENZ`, `NEZ`, `ENZ`/`XYZ`, `NEZD`, `ENZD` | `AUTO` |
+| `MAXEDGE` | longitud máxima de arista (0 = sin límite) | sin límite |
+| `INTERVAL` | intervalo de curvas (secundarias) | 1 |
+| `MAJOR` | una maestra cada n curvas (0 = ninguna) | 5 |
+| `BASE` | cota de referencia de las curvas | 0 |
+| `DUPLICATES` | `FIRST`, `LAST`, `AVERAGE` | `LAST` |
+| `CRS` | CRS de los puntos, si no es el del dibujo | — |
+
+**Ejemplo**:
+
+```text
+GEOSURFACE CREATE Terreno "C:\topografia\levantamiento.csv" FORMAT PNEZD INTERVAL 0.5 MAJOR 5 MAXEDGE 25
+```
+
+**Sistema de coordenadas de los puntos**:
+- Con `CRS id`, se reproyectan del CRS indicado al CRS del dibujo.
+- Si el archivo es **longitud/latitud**, se reproyecta de WGS 84 al CRS del
+  dibujo. Si el dibujo aún no tiene CRS, adopta la zona UTM del centro de
+  los puntos, igual que `GEOIMPORT`.
+- En otro caso, los puntos se toman **en las coordenadas del dibujo**, sin
+  modificarlos.
+- **La cota (z) no se modifica nunca.**
+
+Se rechazan, con mensaje:
+- un nombre repetido;
+- un nombre con caracteres no válidos en una capa (solo letras, cifras,
+  espacios, `-` y `_`);
+- una opción o un valor no válidos;
+- un archivo ilegible;
+- un intervalo que daría más de 2000 niveles de curvas.
+
+## 5. Cómo se guarda en el dibujo (Fase S2)
+
+**Definición**, que es la fuente de verdad: un XRECORD por superficie en el
+diccionario **`OCS_SURFACES`** del diccionario de objetos con nombre, igual
+que la configuración geoespacial (`OCS_GEOSPATIAL`).
+
+| Código | Valor |
+|---|---|
+| 1 | `OCS_SURFACE` |
+| 90 | versión del formato (1) |
+| 300 | nombre |
+| 302 / 303 | archivo de origen y formato con que se leyó (informativos) |
+| 70 | duplicados: 0 primero, 1 último, 2 media |
+| 71 | maestra cada n curvas |
+| 40 / 41 | tolerancia de duplicados / longitud máxima de arista (0 = ninguna) |
+| 42 / 43 | intervalo y cota base de las curvas |
+| 10 (repetido) | cada punto, en coordenadas del dibujo |
+
+- La **triangulación no se guarda**: se reconstruye desde los puntos y es
+  determinista (la prueba de reapertura reconstruye y obtiene el mismo
+  dibujo).
+- DWG y DXF conservan los valores con precisión completa: la definición
+  reabierta es idéntica a la guardada.
+
+**Dibujo**: entidades normales, que cualquier lector DWG/DXF muestra.
+Llevan la XDATA `OCS_SURFACE` con el nombre de la superficie y están en
+capas propias, así que se pueden apagar o colorear por capa:
+
+| Capa | Entidades | Color |
+|---|---|---|
+| `SURF-<nombre>-TIN` | triángulos: `PolyfaceMesh` de **como máximo 32 767 vértices**, el límite del formato (una superficie grande se reparte en varias mallas) | 8 |
+| `SURF-<nombre>-BORDER` | borde exterior y de huecos: polilíneas 3D | 3 |
+| `SURF-<nombre>-MAJOR` | curvas maestras: polilíneas con su cota como elevación | 30 |
+| `SURF-<nombre>-MINOR` | curvas secundarias | 32 |
+
+- `REBUILD` y `ERASE` sustituyen o borran **solo** las entidades de esa
+  superficie.
+- Cada orden es **un paso de deshacer** que incluye la definición y el
   dibujo.
+- **Ninguna otra entidad se mueve** (prueba bit a bit).
+
+## 6. Pruebas (S2)
+
+| Prueba | Dónde |
+|---|---|
+| PNEZD con comas; separado por espacios con descripciones con espacios; tabulador con coma decimal; formatos explícitos (PNEZ y PENZ intercambian norte y este); encabezado en cualquier orden con `;`; detección de longitud/latitud; filas erróneas con su línea; comentarios; errores | `ocs_geo::surface::points` |
+| Crear desde PNEZD: definición guardada, puntos sin modificar, malla con todos los triángulos, borde, curvas maestras con su cota | `app::geo_surface` |
+| Puntos en longitud/latitud: el dibujo adopta UTM 14N y se reproyecta, sin tocar la cota | `app::geo_surface` |
+| REBUILD con otras opciones y deshacer en un paso; ERASE y deshacer | `app::geo_surface` |
+| Guardar y abrir **DWG y DXF**: definición idéntica, mismo dibujo, reconstrucción igual | `app::geo_surface` |
+| 40 000 puntos: varias mallas, todas de ≤ 32 767 vértices, cada triángulo una sola vez | `app::geo_surface` |
+| Errores: nombre repetido o no válido, superficie inexistente, valores no válidos, demasiadas curvas, archivo inexistente | `app::geo_surface` |
+| Ninguna otra entidad se mueve | `app::geo_surface` |
+
+## 7. Archivos (S2)
+
+| Archivo | Cambio |
+|---|---|
+| `crates/ocs_geo/src/surface/points.rs` | **nuevo**: lector de archivos de puntos |
+| `crates/ocs_geo/src/gis/csv.rs` | `split_line`, `number` y las listas de nombres de columna pasan a `pub(crate)`, para reutilizarlos |
+| `src/app/geo_surface.rs`, `src/app/geo_surface/tests.rs` | **nuevos**: comando, almacenamiento, dibujo, pruebas |
+| `src/app/mod.rs`, `src/app/commands/mod.rs`, `src/app/geo_tools.rs` | una línea cada uno: módulo, despacho y argumentos en línea del comando |
+| `locales/*/opencadstudio.ftl` | grupo `geo-surface` (es-ES en español, el resto en inglés) |
+
+## 8. Limitaciones
+
+- Sin **líneas de rotura**. Las fuentes acordadas son solo archivos CSV, pero
+  `spade` las admite si más adelante se añaden polilíneas del dibujo.
 - Los contornos no recortan triángulos: quitan los que tienen el centroide
-  fuera, así que el borde resultante sigue las aristas de la malla.
+  fuera, así que el borde resultante sigue las aristas de la malla. En S2
+  todavía no se pueden indicar contornos desde el comando.
 - Las curvas de nivel no se suavizan (fase S3, como opción de estilo).
+- Por ahora la superficie solo se maneja con el comando. El diálogo, la
+  cinta, los estilos y la cota bajo el cursor son la fase S3.
+- Una superficie muy grande (cientos de miles de puntos) ocupa mucho en el
+  archivo, porque guarda sus puntos y sus mallas, y se dibuja como
+  entidades normales. El dibujo en GPU propio es la fase S5.

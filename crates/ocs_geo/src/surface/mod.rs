@@ -16,8 +16,10 @@
 //! Network-free, GPU-free and `std`-only, like the rest of the crate.
 
 mod contours;
+pub mod points;
 
 pub use contours::{Contour, ContourOptions};
+pub use points::{read_points, PointFile, PointFileOptions, PointFormat, SurveyPoint};
 
 use spade::{DelaunayTriangulation, HasPosition, Point2, Triangulation};
 use std::collections::HashMap;
