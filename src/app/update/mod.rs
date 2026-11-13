@@ -316,6 +316,7 @@ impl OpenCADStudio {
             Some(GeoCrs) => self.geo.dialog = None,
             Some(GeoMap) => self.geo.map.dialog = None,
             Some(GeoPanel) => self.geo.panel = None,
+            Some(GeoSurface) => self.geo.surface_panel = None,
             Some(DrawingProperties) => self.drawing_properties = None,
             Some(SelectSimilarSettings) => self.select_similar_settings = None,
             Some(BlockSaveAs) => self.block_save_as = None,
@@ -13754,6 +13755,7 @@ impl OpenCADStudio {
             Message::GeoCrs(msg) => self.on_geo_crs(msg),
             Message::GeoMap(msg) => self.on_geo_map(msg),
             Message::GeoPanel(msg) => self.on_geo_panel(msg),
+            Message::GeoSurface(msg) => self.on_geo_surface(msg),
             Message::GeoFilePicked(kind, path) => match path {
                 Some(path) => self.dispatch_command(&format!("{} \"{}\"", kind.command(), path.display())),
                 None => Task::none(),

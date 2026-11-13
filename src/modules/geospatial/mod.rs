@@ -113,6 +113,14 @@ impl CadModule for GeospatialModule {
                     ],
                 },
                 RibbonGroup {
+                    title: "Surfaces",
+                    tools: vec![
+                        RibbonItem::LargeTool(tool("GEOSURFACE", "Surface\nManager", icon!("surface"))),
+                        RibbonItem::LabeledTool(tool("GEOSURFACE NEW", "Surface from CSV", icon!("surface_new"))),
+                        RibbonItem::LabeledTool(tool("GEOSURFACE ?", "Surface Report", icon!("info"))),
+                    ],
+                },
+                RibbonGroup {
                     title: "Measure",
                     tools: vec![
                         RibbonItem::LargeTool(tool("GEODIST", "Geodetic\nDistance", icon!("dist"))),

@@ -5,6 +5,8 @@
 //! |---|---|
 //! | `GEOSURFACE CREATE name "file.csv" [FORMAT f] [MAXEDGE m] [INTERVAL m] [MAJOR n] [BASE z] [DUPLICATES FIRST\|LAST\|AVERAGE] [CRS id]` | reads the points, builds the surface, draws it |
 //! | `GEOSURFACE REBUILD name [options]` | builds it again from its stored points (options may change) |
+//! | `… SHOW TIN,BORDER,MAJOR,MINOR \| ALL \| NONE` · `… SMOOTH 0–3` | display style: drawn components, contour smoothing |
+//! | `GEOSURFACE` / `GEOSURFACE NEW` | the Surfaces dialog / its new-surface form |
 //! | `GEOSURFACE ERASE name` | removes the surface and its drawing |
 //! | `GEOSURFACE ?` / `GEOSURFACE ? name` | lists the surfaces / one surface |
 //!
@@ -63,8 +65,44 @@ pub(crate) struct SurfaceDef {
     pub interval: f64,
     pub base: f64,
     pub major_every: u32,
+    /// Drawn components ([`SHOW_TIN`] | [`SHOW_BORDER`] | [`SHOW_MAJOR`] | [`SHOW_MINOR`]).
+    pub show: u8,
+    /// Contour smoothing rounds (0 = exact TIN contours).
+    pub smooth: u8,
     /// Points in drawing coordinates.
     pub points: Vec<[f64; 3]>,
+}
+
+pub(crate) const SHOW_TIN: u8 = 1;
+pub(crate) const SHOW_BORDER: u8 = 2;
+pub(crate) const SHOW_MAJOR: u8 = 4;
+pub(crate) const SHOW_MINOR: u8 = 8;
+pub(crate) const SHOW_ALL: u8 = 15;
+/// Component bits and their names in `SHOW` (and layer suffixes).
+pub(crate) const COMPONENTS: [(u8, &str); 4] =
+    [(SHOW_TIN, "TIN"), (SHOW_BORDER, "BORDER"), (SHOW_MAJOR, "MAJOR"), (SHOW_MINOR, "MINOR")];
+
+/// `TIN,BORDER` · `ALL` · `NONE` → component bits.
+pub(crate) fn parse_show(s: &str) -> Option<u8> {
+    let up = s.trim().to_ascii_uppercase();
+    match up.as_str() {
+        "ALL" => return Some(SHOW_ALL),
+        "NONE" => return Some(0),
+        _ => {}
+    }
+    up.split([',', '+', ';']).try_fold(0u8, |acc, part| {
+        COMPONENTS.iter().find(|(_, n)| *n == part.trim()).map(|(bit, _)| acc | bit)
+    })
+}
+
+/// Component bits → `TIN,BORDER,…` (`NONE` when empty).
+pub(crate) fn show_text(bits: u8) -> String {
+    let names: Vec<&str> = COMPONENTS.iter().filter(|(b, _)| bits & b != 0).map(|(_, n)| *n).collect();
+    if names.is_empty() {
+        "NONE".into()
+    } else {
+        names.join(",")
+    }
 }
 
 impl SurfaceDef {
@@ -92,6 +130,8 @@ struct Args {
     base: Option<f64>,
     duplicates: Option<DuplicatePolicy>,
     crs: Option<String>,
+    show: Option<u8>,
+    smooth: Option<u8>,
 }
 
 fn number(s: &str) -> Option<f64> {
@@ -144,6 +184,8 @@ fn decode(x: &XRecord) -> Option<SurfaceDef> {
         interval: 1.0,
         base: 0.0,
         major_every: 5,
+        show: SHOW_ALL,
+        smooth: 0,
         points: Vec::new(),
     };
     let mut tagged = false;
@@ -161,6 +203,8 @@ fn decode(x: &XRecord) -> Option<SurfaceDef> {
                 }
             }
             (71, XRecordValue::Int16(v)) => d.major_every = (*v).max(0) as u32,
+            (72, XRecordValue::Int16(v)) => d.show = (*v).clamp(0, SHOW_ALL as i16) as u8,
+            (73, XRecordValue::Int16(v)) => d.smooth = (*v).clamp(0, 3) as u8,
             (40, XRecordValue::Double(v)) if v.is_finite() => d.duplicate_tolerance = v.max(0.0),
             (41, XRecordValue::Double(v)) => d.max_edge_length = (v.is_finite() && *v > 0.0).then_some(*v),
             (42, XRecordValue::Double(v)) if v.is_finite() && *v > 0.0 => d.interval = *v,
@@ -202,6 +246,8 @@ pub(crate) fn write(doc: &mut Document, def: &SurfaceDef) {
         XRecordEntry::string(303, &def.format),
         XRecordEntry::new(70, XRecordValue::Int16(policy_code(def.duplicates))),
         XRecordEntry::new(71, XRecordValue::Int16(def.major_every.min(i16::MAX as u32) as i16)),
+        XRecordEntry::new(72, XRecordValue::Int16(def.show as i16)),
+        XRecordEntry::new(73, XRecordValue::Int16(def.smooth as i16)),
         XRecordEntry::new(40, XRecordValue::Double(def.duplicate_tolerance)),
         XRecordEntry::new(41, XRecordValue::Double(def.max_edge_length.unwrap_or(0.0))),
         XRecordEntry::new(42, XRecordValue::Double(def.interval)),
@@ -263,9 +309,30 @@ pub(crate) fn remove(doc: &mut Document, name: &str) -> bool {
 // ── Drawing ─────────────────────────────────────────────────────────────
 
 /// The entities that draw a surface (untagged, without layer).
-fn drawing(tin: &Tin, contours: &[ocs_geo::surface::Contour]) -> Vec<(&'static str, EntityType)> {
+fn drawing(tin: &Tin, contours: &[ocs_geo::surface::Contour], show: u8, smooth: u8) -> Vec<(&'static str, EntityType)> {
     let mut out = Vec::new();
-    // Triangles, in meshes of at most MAX_MESH_VERTICES vertices.
+    if show & SHOW_TIN != 0 {
+        triangles(tin, &mut out);
+    }
+    if show & SHOW_BORDER != 0 {
+        border(tin, &mut out);
+    }
+    for c in contours {
+        let part = if c.major { SHOW_MAJOR } else { SHOW_MINOR };
+        if show & part == 0 {
+            continue;
+        }
+        let c = if smooth > 0 { c.smoothed(smooth as u32) } else { c.clone() };
+        let mut pl = LwPolyline::from_points(c.points.iter().map(|p| Vector2::new(p[0], p[1])).collect());
+        pl.elevation = c.elevation;
+        pl.is_closed = c.closed;
+        out.push((if c.major { "MAJOR" } else { "MINOR" }, EntityType::LwPolyline(pl)));
+    }
+    out
+}
+
+/// The triangles, in meshes of at most [`MAX_MESH_VERTICES`] vertices.
+fn triangles(tin: &Tin, out: &mut Vec<(&'static str, EntityType)>) {
     let mut mesh = PolyfaceMesh::new();
     let mut map: std::collections::HashMap<u32, i16> = std::collections::HashMap::new();
     for t in &tin.triangles {
@@ -285,7 +352,10 @@ fn drawing(tin: &Tin, contours: &[ocs_geo::surface::Contour]) -> Vec<(&'static s
     if !mesh.faces.is_empty() {
         out.push(("TIN", EntityType::PolyfaceMesh(mesh)));
     }
-    // Border: chain the border edges into polylines.
+}
+
+/// The border (outer and holes), as 3D polylines.
+fn border(tin: &Tin, out: &mut Vec<(&'static str, EntityType)>) {
     for (run, closed) in chain_edges(&tin.border_edges()) {
         let mut pl = Polyline3D::from_points(
             run.iter().map(|&v| {
@@ -298,13 +368,6 @@ fn drawing(tin: &Tin, contours: &[ocs_geo::surface::Contour]) -> Vec<(&'static s
         }
         out.push(("BORDER", EntityType::Polyline3D(pl)));
     }
-    for c in contours {
-        let mut pl = LwPolyline::from_points(c.points.iter().map(|p| Vector2::new(p[0], p[1])).collect());
-        pl.elevation = c.elevation;
-        pl.is_closed = c.closed;
-        out.push((if c.major { "MAJOR" } else { "MINOR" }, EntityType::LwPolyline(pl)));
-    }
-    out
 }
 
 /// Joins edges (vertex pairs) into runs; `true` when a run closes.
@@ -342,6 +405,286 @@ fn chain_edges(edges: &[[u32; 2]]) -> Vec<(Vec<u32>, bool)> {
     out
 }
 
+// ── Triangulation cache ─────────────────────────────────────────────────
+
+/// Identifies a definition's content without decoding it: the entry list's
+/// address and length (an edit, an undo or a reopened drawing gives a new
+/// list) plus a few sampled values.
+type Fingerprint = (usize, usize, u64);
+
+fn fingerprint(x: &XRecord) -> Fingerprint {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let n = x.entries.len();
+    for k in [0, n / 3, n / 2, 2 * n / 3, n.saturating_sub(1)] {
+        if let Some(e) = x.entries.get(k) {
+            e.code.hash(&mut h);
+            format!("{:?}", e.value).hash(&mut h);
+        }
+    }
+    (x.entries.as_ptr() as usize, n, h.finish())
+}
+
+/// Triangulations of the surfaces, by drawing tab and record, rebuilt only
+/// when the definition changes. Building happens on first use (a query, the
+/// dialog) or right after GEOSURFACE builds it.
+#[derive(Default)]
+pub(crate) struct SurfaceCache {
+    map: std::cell::RefCell<rustc_hash::FxHashMap<CacheKey, (Fingerprint, std::sync::Arc<Tin>)>>,
+}
+
+/// (drawing tab id, definition record).
+type CacheKey = (u64, Handle);
+
+impl OpenCADStudio {
+    /// Every surface of drawing `i` with its triangulation.
+    pub(in crate::app) fn surface_tins(&self, i: usize) -> Vec<(String, std::sync::Arc<Tin>)> {
+        let Some(tab) = self.tabs.get(i) else { return Vec::new() };
+        let doc = &tab.scene.document;
+        let Some(Some(ObjectType::Dictionary(dict))) = dict_handle(doc).map(|h| doc.objects.get(&h)) else {
+            return Vec::new();
+        };
+        let mut cache = self.geo.surfaces.map.borrow_mut();
+        let mut out = Vec::new();
+        for (name, h) in dict.iter() {
+            let Some(ObjectType::XRecord(x)) = doc.objects.get(&h) else { continue };
+            let fp = fingerprint(x);
+            let key = (tab.id, h);
+            if let Some((cached, tin)) = cache.get(&key) {
+                if *cached == fp {
+                    out.push((name.to_string(), tin.clone()));
+                    continue;
+                }
+            }
+            let Some(def) = decode(x) else { continue };
+            if let Ok((tin, _)) = Tin::build(&def.points, &def.build_options()) {
+                let tin = std::sync::Arc::new(tin);
+                cache.insert(key, (fp, tin.clone()));
+                out.push((name.to_string(), tin));
+            }
+        }
+        out
+    }
+
+    fn surface_cache_put(&self, i: usize, name: &str, tin: Tin) {
+        let doc = &self.tabs[i].scene.document;
+        if let Some(h) = entry_handle(doc, name) {
+            if let Some(ObjectType::XRecord(x)) = doc.objects.get(&h) {
+                self.geo.surfaces.map.borrow_mut().insert((self.tabs[i].id, h), (fingerprint(x), std::sync::Arc::new(tin)));
+            }
+        }
+    }
+
+    /// Elevation of the first surface under `(x, y)`: (surface, z).
+    pub(in crate::app) fn surface_elevation(&self, i: usize, x: f64, y: f64) -> Option<(String, f64)> {
+        self.surface_tins(i).into_iter().find_map(|(n, t)| t.elevation_at(x, y).map(|z| (n, z)))
+    }
+
+    /// Status-bar text for the cursor: `Z 12.345 Terreno`.
+    pub(in crate::app) fn surface_status(&self, i: usize, cursor: glam::DVec3) -> Option<String> {
+        if !cursor.is_finite() {
+            return None;
+        }
+        let (name, z) = self.surface_elevation(i, cursor.x, cursor.y)?;
+        Some(crate::tr!("geo-surface", "status", z = format!("{z:.3}"), name = name))
+    }
+}
+
+// ── Surfaces dialog ─────────────────────────────────────────────────────
+
+use crate::ui::window::geo_surface::{DupChoice, Row as PanelRow, State as PanelState, SurfaceMsg};
+
+/// Options of the form as GEOSURFACE arguments.
+fn panel_options(s: &PanelState) -> String {
+    let edge = if s.max_edge.trim().is_empty() { "0" } else { s.max_edge.trim() };
+    let or = |v: &str, d: &'static str| if v.trim().is_empty() { d.to_string() } else { v.trim().to_string() };
+    format!(
+        "MAXEDGE {edge} DUPLICATES {} INTERVAL {} MAJOR {} BASE {} SMOOTH {} SHOW {}",
+        s.duplicates.word(),
+        or(&s.interval, "1"),
+        or(&s.major, "5"),
+        or(&s.base, "0"),
+        s.smooth,
+        show_text(s.show)
+    )
+}
+
+impl OpenCADStudio {
+    /// Opens the Surfaces dialog (on the new-surface form with `creating`,
+    /// or when the drawing has no surface).
+    pub(in crate::app) fn open_surface_panel(&mut self, creating: bool) {
+        let mut state = self.geo.surface_panel.take().unwrap_or_default();
+        state.note = None;
+        self.geo.surface_panel = Some(state);
+        self.refresh_surface_panel();
+        if let Some(state) = self.geo.surface_panel.as_mut() {
+            if creating || state.rows.is_empty() {
+                state.creating = true;
+                state.selected = None;
+            } else if state.selected.as_ref().is_none_or(|n| !state.rows.iter().any(|r| &r.name == n)) {
+                let first = state.rows[0].name.clone();
+                self.select_surface(&first);
+            }
+        }
+        self.active_modal = Some(super::ModalKind::GeoSurface);
+    }
+
+    fn refresh_surface_panel(&mut self) {
+        let i = self.active_tab;
+        let defs = read_all(&self.tabs[i].scene.document);
+        let tins = self.surface_tins(i);
+        let rows: Vec<PanelRow> = defs
+            .iter()
+            .filter_map(|d| {
+                let tin = tins.iter().find(|(n, _)| *n == d.name)?.1.clone();
+                let st = tin.stats();
+                Some(PanelRow {
+                    name: d.name.clone(),
+                    points: st.points,
+                    triangles: st.triangles,
+                    min_z: st.min_z,
+                    max_z: st.max_z,
+                    mean_z: st.mean_z,
+                    area_2d: st.area_2d,
+                    area_3d: st.area_3d,
+                    source: d.source.clone(),
+                    format: d.format.clone(),
+                })
+            })
+            .collect();
+        if let Some(state) = self.geo.surface_panel.as_mut() {
+            state.rows = rows;
+        }
+    }
+
+    /// Shows surface `name` with its options in the form.
+    fn select_surface(&mut self, name: &str) {
+        let def = read(&self.tabs[self.active_tab].scene.document, name);
+        let Some(state) = self.geo.surface_panel.as_mut() else { return };
+        state.creating = false;
+        state.selected = Some(name.to_string());
+        if let Some(d) = def {
+            state.max_edge = d.max_edge_length.map(|m| m.to_string()).unwrap_or_default();
+            state.duplicates = DupChoice(d.duplicates);
+            state.interval = d.interval.to_string();
+            state.major = d.major_every.to_string();
+            state.base = d.base.to_string();
+            state.smooth = d.smooth;
+            state.show = d.show;
+        }
+    }
+
+    /// Runs a GEOSURFACE line from the dialog; `Some(error)` when it failed.
+    fn surface_panel_run(&mut self, line: &str) -> Option<String> {
+        let errors = self.command_line.error_revision;
+        let _ = self.dispatch_command(line);
+        (self.command_line.error_revision != errors).then(|| self.command_line.last_error.clone().unwrap_or_default())
+    }
+
+    pub(in crate::app) fn on_geo_surface(&mut self, m: SurfaceMsg) -> Task<Message> {
+        let Some(mut s) = self.geo.surface_panel.clone() else { return Task::none() };
+        let tr = crate::ui::window::geo_surface::tr;
+        let quote = |v: &str| format!("\"{}\"", v.trim());
+        match m {
+            SurfaceMsg::Select(name) => {
+                s.note = None;
+                self.geo.surface_panel = Some(s);
+                self.select_surface(&name);
+                return Task::none();
+            }
+            SurfaceMsg::New => {
+                let rows = std::mem::take(&mut s.rows);
+                s = PanelState { rows, creating: true, file: s.file, ..PanelState::default() };
+            }
+            SurfaceMsg::Name(v) => s.name = v,
+            SurfaceMsg::File(v) => s.file = v,
+            SurfaceMsg::Format(f) => s.format = f,
+            SurfaceMsg::MaxEdge(v) => s.max_edge = v,
+            SurfaceMsg::Duplicates(d) => s.duplicates = d,
+            SurfaceMsg::Interval(v) => s.interval = v,
+            SurfaceMsg::Major(v) => s.major = v,
+            SurfaceMsg::Base(v) => s.base = v,
+            SurfaceMsg::Smooth(n) => s.smooth = n.min(3),
+            SurfaceMsg::Show(bit, on) => s.show = if on { s.show | bit } else { s.show & !bit },
+            SurfaceMsg::Browse => {
+                self.geo.surface_panel = Some(s);
+                #[cfg(not(target_arch = "wasm32"))]
+                return Task::perform(crate::io::gis_files::pick(crate::io::gis_files::GeoFileKind::Surface), |p| {
+                    Message::GeoSurface(SurfaceMsg::Picked(p))
+                });
+                #[cfg(target_arch = "wasm32")]
+                return Task::none();
+            }
+            SurfaceMsg::Picked(Some(p)) => {
+                s.file = p.display().to_string();
+                if s.name.trim().is_empty() {
+                    s.name = p
+                        .file_stem()
+                        .map(|n| n.to_string_lossy().chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' }).collect())
+                        .unwrap_or_default();
+                }
+            }
+            SurfaceMsg::Picked(None) => {}
+            SurfaceMsg::Create => {
+                let mut line = format!("GEOSURFACE CREATE {} {}", quote(&s.name), quote(&s.file));
+                if s.format.0 != PointFormat::Auto {
+                    line.push_str(&format!(" FORMAT {}", s.format.0.code()));
+                }
+                line.push(' ');
+                line.push_str(&panel_options(&s));
+                let name = s.name.trim().to_string();
+                self.geo.surface_panel = Some(s);
+                let result = self.surface_panel_run(&line);
+                self.refresh_surface_panel();
+                match result {
+                    Some(e) => self.surface_panel_note(false, e),
+                    None => {
+                        self.select_surface(&name);
+                        self.surface_panel_note(true, format!("{} {name}", tr("done-create")));
+                    }
+                }
+                return Task::none();
+            }
+            SurfaceMsg::Apply => {
+                let Some(name) = s.selected.clone() else { return Task::none() };
+                let line = format!("GEOSURFACE REBUILD {} {}", quote(&name), panel_options(&s));
+                self.geo.surface_panel = Some(s);
+                let result = self.surface_panel_run(&line);
+                self.refresh_surface_panel();
+                self.surface_panel_note(result.is_none(), result.unwrap_or_else(|| format!("{} {name}", tr("done-apply"))));
+                return Task::none();
+            }
+            SurfaceMsg::Erase => {
+                let Some(name) = s.selected.clone() else { return Task::none() };
+                self.geo.surface_panel = Some(s);
+                let result = self.surface_panel_run(&format!("GEOSURFACE ERASE {}", quote(&name)));
+                self.refresh_surface_panel();
+                if let Some(st) = self.geo.surface_panel.as_mut() {
+                    st.selected = None;
+                    st.creating = true;
+                }
+                self.surface_panel_note(result.is_none(), result.unwrap_or_else(|| format!("{} {name}", tr("done-erase"))));
+                return Task::none();
+            }
+            SurfaceMsg::Zoom => {
+                if let Some(name) = s.selected.clone() {
+                    let i = self.active_tab;
+                    let handles = drawn_by(&self.tabs[i].scene.document, &name);
+                    self.tabs[i].scene.zoom_to_entities(&handles);
+                }
+            }
+        }
+        self.geo.surface_panel = Some(s);
+        Task::none()
+    }
+
+    fn surface_panel_note(&mut self, ok: bool, text: String) {
+        if let Some(s) = self.geo.surface_panel.as_mut() {
+            s.note = Some((ok, text));
+        }
+    }
+}
+
 /// Handles of the entities that draw surface `name`.
 fn drawn_by(doc: &Document, name: &str) -> Vec<Handle> {
     doc.entities()
@@ -369,6 +712,8 @@ impl OpenCADStudio {
             "CREATE" | "REBUILD" if args.len() >= 2 => self.surface_create_or_rebuild(i, sub == "CREATE", &args[1..]),
             "ERASE" if args.len() >= 2 => self.surface_erase(i, &args[1]),
             "?" | "LIST" => self.surface_list(i, args.get(1).map(String::as_str)),
+            "" => self.open_surface_panel(false),
+            "NEW" => self.open_surface_panel(true),
             _ => self.command_line.push_info(&crate::tr!("geo-surface", "usage")),
         }
         Some(self.finish_dispatch(cmd))
@@ -432,6 +777,20 @@ impl OpenCADStudio {
                     },
                 },
                 "CRS" => out.crs = Some(v.clone()),
+                "SHOW" => match parse_show(v) {
+                    Some(bits) => out.show = Some(bits),
+                    None => {
+                        bad(self);
+                        return None;
+                    }
+                },
+                "SMOOTH" => match v.trim().parse::<u8>() {
+                    Ok(n) if n <= 3 => out.smooth = Some(n),
+                    _ => {
+                        bad(self);
+                        return None;
+                    }
+                },
                 _ => {
                     self.command_line.push_error(&crate::tr!("geo-surface", "unknown-option", option = key));
                     return None;
@@ -470,6 +829,8 @@ impl OpenCADStudio {
                 interval: 1.0,
                 base: 0.0,
                 major_every: 5,
+                show: SHOW_ALL,
+                smooth: 0,
                 points,
             };
             (def, opts)
@@ -495,6 +856,12 @@ impl OpenCADStudio {
         }
         if let Some(v) = opts_from.duplicates {
             def.duplicates = v;
+        }
+        if let Some(v) = opts_from.show {
+            def.show = v;
+        }
+        if let Some(v) = opts_from.smooth {
+            def.smooth = v;
         }
         self.surface_apply(i, def, if create { "GEOSURFACE CREATE" } else { "GEOSURFACE REBUILD" });
     }
@@ -606,7 +973,7 @@ impl OpenCADStudio {
                 return;
             }
         };
-        let parts = drawing(&tin, &contours);
+        let parts = drawing(&tin, &contours, def.show, def.smooth);
 
         self.push_undo_snapshot(i, undo_label);
         let scene = &mut self.tabs[i].scene;
@@ -649,6 +1016,7 @@ impl OpenCADStudio {
             scene.fit_all();
         }
         self.tabs[i].dirty = true;
+        self.surface_cache_put(i, &def.name, tin);
 
         if report.duplicates > 0 {
             self.command_line.push_info(&crate::tr!("geo-surface", "duplicates", count = report.duplicates.to_string()));

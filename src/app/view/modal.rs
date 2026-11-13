@@ -45,6 +45,7 @@ impl OpenCADStudio {
             Some(K::GeoCrs) => crate::tr!("geo-crs", "title"),
             Some(K::GeoMap) => crate::tr!("geo-map", "title"),
             Some(K::GeoPanel) => crate::tr!("geo-panel", "title"),
+            Some(K::GeoSurface) => crate::ui::window::geo_surface::tr("title"),
             Some(K::RibbonCustomize) => crate::tr!("ribbon-customize", "window-title"),
             Some(K::BlockDefinition) => crate::t!("Block Definition").into_owned(),
             Some(K::PdfAttach) => match self.pdf_attach.as_ref().map(|s| s.kind) {
@@ -503,6 +504,12 @@ impl OpenCADStudio {
                 let state = self.geo.map.dialog.as_ref()?;
                 sized_flow(ex, 900, 680, |flow| {
                     crate::ui::window::geo_map::view(state, flow)
+                })
+            }
+            super::super::ModalKind::GeoSurface => {
+                let state = self.geo.surface_panel.as_ref()?;
+                sized_flow(ex, 820, 620, |flow| {
+                    crate::ui::window::geo_surface::view(state, flow)
                 })
             }
             super::super::ModalKind::GeoPanel => {

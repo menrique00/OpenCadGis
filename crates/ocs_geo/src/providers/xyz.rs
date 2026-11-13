@@ -29,24 +29,47 @@ pub(super) fn info(config: &ProviderConfig) -> Result<ServiceInfo, ProviderError
     })
 }
 
-/// XYZ uses x = column, y = row (top-down), z = level. An access key is
-/// appended as the `api_key` query parameter.
+/// Percent-encodes a key for a query string.
+fn encode(key: &str) -> String {
+    key.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+/// The template without the query parameter whose value is `{key}`.
+fn drop_key_param(url: &str) -> String {
+    let Some((base, query)) = url.split_once('?') else {
+        return url.replace("{key}", "");
+    };
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.contains("{key}")).collect();
+    if kept.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", kept.join("&"))
+    }
+}
+
+/// XYZ uses x = column, y = row (top-down), z = level.
+///
+/// The access key goes where the template says `{key}` (each service names
+/// its parameter: CARTO `?key={key}`, others `?apikey={key}` …); without a
+/// key that parameter is left out. A template without `{key}` gets the key
+/// appended as `key=`.
 pub(super) fn tile_url(template: &str, tile: TileId, api_key: Option<&str>) -> String {
-    let mut url = template
-        .trim()
-        .replace("{z}", &tile.level.to_string())
-        .replace("{x}", &tile.col.to_string())
-        .replace("{y}", &tile.row.to_string());
-    if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+    let key = api_key.map(str::trim).filter(|k| !k.is_empty());
+    let template = template.trim();
+    let mut url = match key {
+        Some(k) if template.contains("{key}") => template.replace("{key}", &encode(k)),
+        Some(_) => template.to_string(),
+        None => drop_key_param(template),
+    }
+    .replace("{z}", &tile.level.to_string())
+    .replace("{x}", &tile.col.to_string())
+    .replace("{y}", &tile.row.to_string());
+    if let Some(k) = key.filter(|_| !template.contains("{key}")) {
         url.push(if url.contains('?') { '&' } else { '?' });
-        url.push_str("api_key=");
-        for b in key.bytes() {
-            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                url.push(b as char);
-            } else {
-                url.push_str(&format!("%{b:02X}"));
-            }
-        }
+        url.push_str("key=");
+        url.push_str(&encode(k));
     }
     url
 }
@@ -75,12 +98,24 @@ mod tests {
         let t = TileId { level: 16, row: 29218, col: 15266 };
         let mut c = cfg("https://tiles.example.com/{z}/{x}/{y}.png");
         c.api_key = Some("cb1_ab/c".into());
-        assert_eq!(Provider::new(c).unwrap().tile_url(t).unwrap(), "https://tiles.example.com/16/15266/29218.png?api_key=cb1_ab%2Fc");
+        assert_eq!(Provider::new(c).unwrap().tile_url(t).unwrap(), "https://tiles.example.com/16/15266/29218.png?key=cb1_ab%2Fc");
         let mut c = cfg("https://tiles.example.com/{z}/{x}/{y}.png?lang=es");
         c.api_key = Some(" k ".into());
-        assert_eq!(Provider::new(c).unwrap().tile_url(t).unwrap(), "https://tiles.example.com/16/15266/29218.png?lang=es&api_key=k");
+        assert_eq!(Provider::new(c).unwrap().tile_url(t).unwrap(), "https://tiles.example.com/16/15266/29218.png?lang=es&key=k");
         let mut c = cfg("https://tiles.example.com/{z}/{x}/{y}.png");
         c.api_key = Some(String::new());
+        assert_eq!(Provider::new(c).unwrap().tile_url(t).unwrap(), "https://tiles.example.com/16/15266/29218.png");
+    }
+
+    #[test]
+    fn the_template_names_the_key_parameter() {
+        let t = TileId { level: 16, row: 29218, col: 15266 };
+        let mut c = cfg("https://tiles.example.com/{z}/{x}/{y}.png?apikey={key}&lang=es");
+        c.api_key = Some("abc".into());
+        assert_eq!(Provider::new(c.clone()).unwrap().tile_url(t).unwrap(), "https://tiles.example.com/16/15266/29218.png?apikey=abc&lang=es");
+        c.api_key = None;
+        assert_eq!(Provider::new(c).unwrap().tile_url(t).unwrap(), "https://tiles.example.com/16/15266/29218.png?lang=es", "no key: parameter left out");
+        let c = cfg("https://tiles.example.com/{z}/{x}/{y}.png?key={key}");
         assert_eq!(Provider::new(c).unwrap().tile_url(t).unwrap(), "https://tiles.example.com/16/15266/29218.png");
     }
 

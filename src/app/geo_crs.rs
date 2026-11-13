@@ -51,6 +51,10 @@ pub(crate) struct GeoState {
     pub(super) cursor_ll: std::cell::RefCell<Option<(String, ocs_geo::crs::Transformer)>>,
     /// The GEOSPATIAL panel (GEOLAYERS / GEOCACHE / GEOLOCATE).
     pub(crate) panel: Option<crate::ui::window::geo_panel::State>,
+    /// Triangulations of the drawings' surfaces (GEOSURFACE), for queries.
+    pub(super) surfaces: super::geo_surface::SurfaceCache,
+    /// The Surfaces dialog.
+    pub(crate) surface_panel: Option<crate::ui::window::geo_surface::State>,
 }
 
 impl Default for GeoState {
@@ -71,6 +75,8 @@ impl Default for GeoState {
             map: Default::default(),
             cursor_ll: Default::default(),
             panel: None,
+            surfaces: Default::default(),
+            surface_panel: None,
         }
     }
 }

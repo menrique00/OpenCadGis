@@ -3355,6 +3355,7 @@ pub enum ModalKind {
     GeoMap,
     /// GEOSPATIAL panel: layers, tile cache, geolocation.
     GeoPanel,
+    GeoSurface,
     DrawingProperties,
     SelectSimilarSettings,
     BlockSaveAs,
@@ -4145,6 +4146,7 @@ pub enum Message {
     GeoCrs(crate::ui::window::geo_crs::GeoCrsMsg),
     GeoMap(crate::ui::window::geo_map::GeoMapMsg),
     GeoPanel(crate::ui::window::geo_panel::GeoPanelMsg),
+    GeoSurface(crate::ui::window::geo_surface::SurfaceMsg),
     /// A GEOIMPORT / GEOIMAGE / GEOEXPORT file picker closed (None: cancelled).
     GeoFilePicked(crate::io::gis_files::GeoFileKind, Option<std::path::PathBuf>),
     /// Map engine heartbeat (only while a background map is shown).

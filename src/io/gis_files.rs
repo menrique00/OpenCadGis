@@ -35,6 +35,8 @@ pub enum GeoFileKind {
     Image,
     /// GEOEXPORT: where the GeoJSON goes.
     Export,
+    /// GEOSURFACE: a CSV / TXT point file.
+    Surface,
 }
 
 impl GeoFileKind {
@@ -43,6 +45,7 @@ impl GeoFileKind {
             GeoFileKind::Import => "GEOIMPORT",
             GeoFileKind::Image => "GEOIMAGE",
             GeoFileKind::Export => "GEOEXPORT",
+            GeoFileKind::Surface => "GEOSURFACE NEW",
         }
     }
 }
@@ -65,6 +68,12 @@ pub async fn pick(kind: GeoFileKind) -> Option<PathBuf> {
         GeoFileKind::Image => {
             d.set_title(crate::tr!("geo-gis", "pick-image"))
                 .add_filter(crate::tr!("geo-gis", "filter-raster"), &["tif", "tiff", "png", "jpg", "jpeg", "bmp", "webp", "gif"])
+                .pick_file()
+                .await?
+        }
+        GeoFileKind::Surface => {
+            d.set_title(crate::ui::window::geo_surface::tr("pick-title"))
+                .add_filter(crate::ui::window::geo_surface::tr("filter-points"), &["csv", "txt", "xyz", "pnezd", "tsv"])
                 .pick_file()
                 .await?
         }

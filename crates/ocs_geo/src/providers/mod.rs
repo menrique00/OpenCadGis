@@ -93,7 +93,8 @@ pub struct ProviderConfig {
     /// Built-in providers cannot be removed or edited.
     #[serde(default)]
     pub builtin: bool,
-    /// XYZ only: access key sent as `api_key=` with every tile request.
+    /// XYZ only: access key, put where the URL template says `{key}`
+    /// (appended as `key=` when it does not).
     /// Never stored in the drawing or in the tile cache key; the host keeps
     /// it in the user's settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -117,7 +118,7 @@ pub fn carto_defaults() -> Vec<ProviderConfig> {
         id: "carto.voyager".into(),
         name: "CARTO Voyager".into(),
         kind: ProviderKind::Xyz,
-        url: "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png".into(),
+        url: "https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key={key}".into(),
         style: MapStyle::Road,
         attribution: Some("© OpenStreetMap contributors © CARTO".into()),
         max_level: Some(20),

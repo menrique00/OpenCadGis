@@ -232,3 +232,127 @@ fn other_entities_never_move() {
     let _ = app.dispatch_command("GEOSURFACE ERASE T");
     assert_eq!(snapshot(&app), before);
 }
+
+// ── Phase S3: style, status bar, dialog ─────────────────────────────────
+
+fn contour_vertices(app: &OpenCADStudio, name: &str) -> usize {
+    app.tabs[app.active_tab]
+        .scene
+        .document
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::LwPolyline(p) if p.common.layer.starts_with(&format!("SURF-{name}-M")) => Some(p.vertices.len()),
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn show_and_smooth_style_the_drawing_and_are_stored() {
+    assert_eq!(parse_show("tin, border"), Some(SHOW_TIN | SHOW_BORDER));
+    assert_eq!(parse_show("ALL"), Some(SHOW_ALL));
+    assert_eq!(parse_show("none"), Some(0));
+    assert_eq!(parse_show("TIN,FOO"), None);
+    assert_eq!(show_text(SHOW_MAJOR | SHOW_TIN), "TIN,MAJOR");
+    let mut app = fresh();
+    let i = app.active_tab;
+    let file = pnezd("style.csv", 15);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE St \"{}\" INTERVAL 0.5", file.display()));
+    let plain = contour_vertices(&app, "St");
+    let _ = app.dispatch_command("GEOSURFACE REBUILD St SMOOTH 2");
+    assert!(contour_vertices(&app, "St") > 2 * plain, "smoothed contours have more vertices");
+    let _ = app.dispatch_command("GEOSURFACE REBUILD St SHOW TIN,BORDER");
+    let ents = surface_entities(&app, "St");
+    assert!(ents.iter().all(|(_, k)| *k != "contour"), "contours hidden");
+    assert!(ents.iter().any(|(_, k)| *k == "mesh"));
+    let def = read(&app.tabs[i].scene.document, "St").unwrap();
+    assert_eq!((def.show, def.smooth), (SHOW_TIN | SHOW_BORDER, 2));
+    let _ = app.dispatch_command("GEOSURFACE REBUILD St SHOW NONE");
+    assert!(surface_entities(&app, "St").is_empty(), "nothing drawn, definition kept");
+    assert!(read(&app.tabs[i].scene.document, "St").is_some());
+    app.command_line.last_error = None;
+    let _ = app.dispatch_command("GEOSURFACE REBUILD St SMOOTH 9");
+    assert!(!errors(&app).is_empty());
+}
+
+#[test]
+fn the_status_bar_shows_the_surface_elevation_under_the_cursor() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    let file = pnezd("status.csv", 11);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Terreno \"{}\"", file.display()));
+    // Drawing without CRS: the pill shows the surface alone.
+    let at = glam::DVec3::new(E0 + 12.5, N0 + 20.0, 0.0);
+    let (label, _) = app.geo_status_with_cursor(i, at).expect("surface under the cursor");
+    let (_, z) = app.surface_elevation(i, at.x, at.y).unwrap();
+    assert!(label.contains(&format!("{z:.3}")) && label.contains("Terreno"), "{label}");
+    assert!(app.geo_status_with_cursor(i, glam::DVec3::new(E0 - 100.0, N0, 0.0)).is_none());
+    // With a CRS, after the latitude / longitude.
+    let _ = app.dispatch_command("GEOCRS 32614");
+    let (label, _) = app.geo_status_with_cursor(i, at).unwrap();
+    // Fluent wraps placeables in Unicode isolation marks.
+    let label: String = label.chars().filter(|c| !matches!(c, '\u{2068}' | '\u{2069}')).collect();
+    assert!(label.starts_with("EPSG:32614") && label.contains('°') && label.ends_with("Terreno"), "{label}");
+    // The cache follows erase and undo.
+    let _ = app.dispatch_command("GEOSURFACE ERASE Terreno");
+    assert!(app.surface_elevation(i, at.x, at.y).is_none());
+    let _ = app.update(Message::Undo);
+    assert!(app.surface_elevation(i, at.x, at.y).is_some());
+    // And a reopened drawing (no cache yet) builds it on first use.
+    let path = temp("status.dxf");
+    let r = app.automation_op(&serde_json::json!({"op": "save", "path": path}).to_string());
+    assert_eq!(r["ok"], true);
+    let mut back = OpenCADStudio::new_for_test();
+    let _ = back.automation_op(&serde_json::json!({"op": "open", "path": path}).to_string());
+    let (_, z2) = back.surface_elevation(back.active_tab, at.x, at.y).unwrap();
+    assert_eq!(z2, z);
+}
+
+#[test]
+fn the_dialog_creates_restyles_and_erases_surfaces() {
+    use crate::ui::window::geo_surface::{FormatChoice, SurfaceMsg as M};
+    let mut app = fresh();
+    let i = app.active_tab;
+    let _ = app.dispatch_command("GEOSURFACE");
+    assert_eq!(app.active_modal, Some(crate::app::ModalKind::GeoSurface));
+    assert!(app.geo.surface_panel.as_ref().unwrap().creating, "no surface yet: the new form");
+    let file = pnezd("dialog.csv", 12);
+    let _ = app.update(Message::GeoSurface(M::Picked(Some(file.clone()))));
+    assert_eq!(app.geo.surface_panel.as_ref().unwrap().name, "dialog", "name from the file");
+    let _ = app.update(Message::GeoSurface(M::Name("Obra 1".into())));
+    let _ = app.update(Message::GeoSurface(M::Format(FormatChoice(PointFormat::Pnezd))));
+    let _ = app.update(Message::GeoSurface(M::Interval("0,5".into())));
+    let _ = app.update(Message::GeoSurface(M::Create));
+    let st = app.geo.surface_panel.as_ref().unwrap();
+    assert_eq!(st.note.as_ref().map(|n| n.0), Some(true), "{:?}", st.note);
+    assert_eq!(st.selected.as_deref(), Some("Obra 1"));
+    assert_eq!(st.rows.len(), 1);
+    assert_eq!(st.rows[0].points, 144);
+    assert_eq!(read(&app.tabs[i].scene.document, "Obra 1").unwrap().interval, 0.5);
+    // Restyle: hide the triangles, smooth, new interval.
+    let _ = app.update(Message::GeoSurface(M::Show(SHOW_TIN, false)));
+    let _ = app.update(Message::GeoSurface(M::Smooth(1)));
+    let _ = app.update(Message::GeoSurface(M::Interval("1".into())));
+    let _ = app.update(Message::GeoSurface(M::Apply));
+    assert_eq!(app.geo.surface_panel.as_ref().unwrap().note.as_ref().map(|n| n.0), Some(true));
+    let def = read(&app.tabs[i].scene.document, "Obra 1").unwrap();
+    assert_eq!((def.interval, def.smooth, def.show & SHOW_TIN), (1.0, 1, 0));
+    let _ = app.update(Message::GeoSurface(M::Zoom));
+    // A bad value is reported in the dialog, nothing changes.
+    let _ = app.update(Message::GeoSurface(M::Interval("x".into())));
+    let _ = app.update(Message::GeoSurface(M::Apply));
+    assert_eq!(app.geo.surface_panel.as_ref().unwrap().note.as_ref().map(|n| n.0), Some(false));
+    assert_eq!(read(&app.tabs[i].scene.document, "Obra 1").unwrap().interval, 1.0);
+    // Erase.
+    let _ = app.update(Message::GeoSurface(M::Erase));
+    assert!(read(&app.tabs[i].scene.document, "Obra 1").is_none());
+    let st = app.geo.surface_panel.as_ref().unwrap();
+    assert!(st.rows.is_empty() && st.creating);
+    // A missing file is reported, not a panic.
+    let _ = app.update(Message::GeoSurface(M::Name("X".into())));
+    let _ = app.update(Message::GeoSurface(M::File("C:/no/such.csv".into())));
+    let _ = app.update(Message::GeoSurface(M::Create));
+    assert_eq!(app.geo.surface_panel.as_ref().unwrap().note.as_ref().map(|n| n.0), Some(false));
+    let _ = app.update(Message::CloseModal);
+    assert!(app.geo.surface_panel.is_none());
+}

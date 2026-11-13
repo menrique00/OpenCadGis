@@ -77,8 +77,19 @@ rejilla Web Mercator estándar, niveles 0–20, PNG de 256 px, atribución
 ### Claves de acceso
 
 Un proveedor XYZ puede llevar una clave (`ProviderConfig::api_key`), que se
-envía como parámetro `api_key=` en cada petición de tesela
-(`?api_key=…` o `&api_key=…`, codificada).
+envía en cada petición de tesela, codificada:
+
+- donde la plantilla dice **`{key}`**, porque cada servicio da a su
+  parámetro un nombre distinto. CARTO usa `?key={key}` (su documentación,
+  carto.com/basemaps/apikey); otros usan `?apikey={key}`, etc.;
+- si la plantilla no tiene `{key}`, se añade como `key=`;
+- sin clave, el parámetro de la plantilla que contiene `{key}` se quita.
+
+> Corrección en la fase S3: hasta entonces la clave se enviaba como
+> `api_key=`, que CARTO no reconoce. Sus teselas mostraban «API KEY
+> REQUIRED».
+
+CARTO exige una clave en sus mapas base.
 
 La clave se toma de tres fuentes; cada una sustituye a la anterior:
 
@@ -109,8 +120,8 @@ igual y CARTO funciona sin clave.
   tenga puede extraerla. Es lo normal en una clave de cliente de mapas base.
   Conviene que sea una clave de solo lectura, restringida en el panel de
   CARTO, y no una clave con permisos de administración.
-- Sin archivo de claves, el proveedor funciona igual si el servicio no exige
-  clave (los mapas base públicos de CARTO no la exigen).
+- Sin clave, CARTO responde a cada tesela con una imagen «API KEY
+  REQUIRED».
 
 Metadatos reales leídos el 2026-11-09 (copias recortadas a los campos técnicos
 en `crates/ocs_geo/tests/fixtures/`):
@@ -199,7 +210,7 @@ se guarda en él (registro `OCS_GEOSPATIAL`, ver [project.md](project.md)).
 | Rejillas: Web Mercator, no Mercator, `tile_at`/`tile_extent`, cobertura de vista, bordes exactos, selección de nivel | `ocs_geo::tiles` | ✅ |
 | Lectura de los 4 metadatos reales, wkid 102100 → 3857, 24 niveles, atribución, `exportTilesAllowed` | `ocs_geo::providers` | ✅ |
 | URL de servicio (normalización), URL de tesela, documentos de error (499, 404), servicios sin caché, CRS desconocido | `ocs_geo::providers::arcgis` | ✅ |
-| Plantillas XYZ, clave `api_key`, CARTO Voyager integrado y por defecto | `ocs_geo::providers::xyz` | ✅ |
+| Plantillas XYZ, clave en `{key}` o como `key=`, CARTO Voyager integrado y por defecto | `ocs_geo::providers::xyz` | ✅ |
 | Validación de teselas por firma (JPEG/PNG/WebP, error JSON con HTTP 200) | `ocs_geo::providers` | ✅ |
 | **Conexión y descarga reales** de los 4 servicios (tesela 16/29218/15266 de Boca del Río) | `crates/ocs_geo/tests/live_esri.rs` (`--ignored`) | ✅ |
 | Comando GEOMAP, diálogo, llegada de metadatos y teselas, errores, proveedores personalizados | `app::geo_map` | ✅ |

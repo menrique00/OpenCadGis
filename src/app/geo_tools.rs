@@ -351,8 +351,20 @@ impl OpenCADStudio {
 
     // ── Status bar ──────────────────────────────────────────────────────
 
-    /// The CRS pill text with the cursor's latitude / longitude appended.
+    /// The CRS pill text with the cursor's latitude / longitude appended,
+    /// and the elevation of the surface under the cursor (GEOSURFACE).
     pub(in crate::app) fn geo_status_with_cursor(&self, i: usize, cursor: DVec3) -> Option<(String, String)> {
+        let surface = self.surface_status(i, cursor);
+        let Some((label, tip)) = self.geo_status_with_lonlat(i, cursor) else {
+            return surface.map(|s| (s, crate::tr!("geo-surface", "status-tip")));
+        };
+        Some(match surface {
+            Some(s) => (format!("{label}  {s}"), tip),
+            None => (label, tip),
+        })
+    }
+
+    fn geo_status_with_lonlat(&self, i: usize, cursor: DVec3) -> Option<(String, String)> {
         let (label, tip) = self.geo_status_label(i)?;
         let native = self.drawing_crs(i).0?;
         let mut cache = self.geo.cursor_ll.borrow_mut();

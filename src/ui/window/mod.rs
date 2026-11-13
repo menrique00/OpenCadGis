@@ -57,6 +57,7 @@ pub mod purge;
 pub mod geo_crs;
 pub mod geo_map;
 pub mod geo_panel;
+pub mod geo_surface;
 pub mod quick_calc;
 pub mod recovery;
 pub mod refedit_dialog;

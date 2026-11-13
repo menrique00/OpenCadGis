@@ -7,7 +7,7 @@ estilo de Civil 3D. **La fuente de datos son archivos CSV.**
 |---|---|---|
 | **S1** | Motor: triangulación, filtros, consultas, curvas de nivel, estadísticas | ✅ este documento |
 | **S2** | Importación CSV (con y sin cabecera: PNEZD, PENZD, ENZ…), comando `GEOSURFACE`, guardado en el DWG | ✅ |
-| S3 | Comando `GEOSURFACE`, cinta, diálogo, estilos, cota bajo el cursor | pendiente |
+| **S3** | Cinta, diálogo *Superficies*, estilos (componentes, suavizado), cota bajo el cursor | ✅ |
 | S4 | Análisis de elevación y pendiente (bandas) | pendiente |
 | S5 | Volúmenes y comparación; dibujo en GPU para superficies muy grandes | pendiente |
 
@@ -142,6 +142,7 @@ Todas en `crates/ocs_geo/src/surface/tests.rs`, con coordenadas UTM reales
 | `GEOSURFACE REBUILD nombre [opciones]` | La vuelve a crear desde sus puntos guardados; las opciones pueden cambiar |
 | `GEOSURFACE ERASE nombre` | Borra la superficie y su dibujo |
 | `GEOSURFACE ?` · `GEOSURFACE ? nombre` | Lista las superficies con puntos, triángulos, cotas, área e intervalo |
+| `GEOSURFACE` · `GEOSURFACE NEW` | Abre el diálogo *Superficies* (S3) / su formulario de superficie nueva |
 
 | Opción | Valores | Por defecto |
 |---|---|---|
@@ -152,6 +153,8 @@ Todas en `crates/ocs_geo/src/surface/tests.rs`, con coordenadas UTM reales
 | `BASE` | cota de referencia de las curvas | 0 |
 | `DUPLICATES` | `FIRST`, `LAST`, `AVERAGE` | `LAST` |
 | `CRS` | CRS de los puntos, si no es el del dibujo | — |
+| `SHOW` | componentes dibujados: `TIN`, `BORDER`, `MAJOR`, `MINOR` separados por comas, `ALL` o `NONE` (S3) | `ALL` |
+| `SMOOTH` | suavizado de las curvas, 0–3 pasadas (S3) | 0 |
 
 **Ejemplo**:
 
@@ -190,6 +193,7 @@ que la configuración geoespacial (`OCS_GEOSPATIAL`).
 | 302 / 303 | archivo de origen y formato con que se leyó (informativos) |
 | 70 | duplicados: 0 primero, 1 último, 2 media |
 | 71 | maestra cada n curvas |
+| 72 / 73 | componentes dibujados (bits: 1 TIN, 2 borde, 4 maestras, 8 secundarias) / suavizado (S3; si faltan, todo visible y sin suavizado) |
 | 40 / 41 | tolerancia de duplicados / longitud máxima de arista (0 = ninguna) |
 | 42 / 43 | intervalo y cota base de las curvas |
 | 10 (repetido) | cada punto, en coordenadas del dibujo |
@@ -240,7 +244,92 @@ capas propias, así que se pueden apagar o colorear por capa:
 | `src/app/mod.rs`, `src/app/commands/mod.rs`, `src/app/geo_tools.rs` | una línea cada uno: módulo, despacho y argumentos en línea del comando |
 | `locales/*/opencadstudio.ftl` | grupo `geo-surface` (es-ES en español, el resto en inglés) |
 
-## 8. Limitaciones
+## 8. Interfaz (Fase S3)
+
+### Cinta: grupo *Surfaces* de la pestaña *Geospatial*
+
+| Botón | Comando |
+|---|---|
+| Administrador de superficies | `GEOSURFACE` |
+| Superficie desde CSV | `GEOSURFACE NEW` |
+| Informe de superficies | `GEOSURFACE ?` |
+
+Los iconos son propios (`assets/icons/geo/geo_surface*.svg`), con el estilo
+de la aplicación.
+
+### Diálogo *Superficies*
+
+Inspirado en el Prospector de Civil 3D:
+
+- **A la izquierda**: las superficies del dibujo y *+ Nueva superficie*.
+- **Superficie seleccionada**:
+  - **Propiedades**: puntos, triángulos, cota mínima, media y máxima, área
+    en planta e inclinada, archivo y formato de origen.
+  - **Definición**: longitud máxima de triángulo, duplicados.
+  - **Estilo**: intervalo, maestra cada n, cota base, suavizado (ninguno, 1,
+    2 o 3) y componentes visibles (triángulos, borde, curvas maestras y
+    secundarias).
+  - Botones **Ir a** (zoom a la superficie), **Borrar** y **Aplicar y
+    reconstruir**.
+- **Superficie nueva**: nombre, archivo de puntos (con **Examinar…**, que
+  propone el nombre del archivo), formato (automático o `PNEZD`…), las
+  mismas opciones y **Crear superficie**.
+
+Cada acción **ejecuta el comando `GEOSURFACE`**, así que hace lo mismo que
+escribirlo, queda en la línea de comandos y se deshace en un paso. El
+resultado o el error aparece en el pie del diálogo.
+
+### Estilos
+
+- **Componentes**: un componente oculto no se genera. Cambiar el estilo
+  regenera solo las entidades de esa superficie.
+- **Suavizado**: corte de esquinas de Chaikin. Cada pasada sustituye cada
+  segmento por sus puntos a 1/4 y 3/4. Mantiene la cota y los extremos de
+  las curvas abiertas, sobre el borde. Es **solo de presentación**: la curva
+  suavizada puede separarse ligeramente de la curva exacta del TIN, como en
+  Civil 3D.
+
+### Cota bajo el cursor
+
+La barra de estado añade **`Z 12.345 Terreno`**: la cota de la superficie
+bajo el cursor, interpolada en el triángulo. Va detrás de la latitud y
+longitud, y aparece aunque el dibujo no tenga CRS.
+
+- Las triangulaciones se guardan **en una caché por dibujo y superficie**.
+  Se reconstruyen solo cuando cambia la definición: `REBUILD`, deshacer o
+  abrir otro dibujo. La caché reconoce el contenido sin decodificarlo, por
+  la dirección y la longitud de la lista de datos y unos valores de muestra.
+- Tras `CREATE` o `REBUILD` se usa la triangulación recién creada. Al abrir
+  un dibujo, se triangula la primera vez que se consulta: unos 0,6 s por
+  cada 200 000 puntos en la versión de release.
+- Una consulta cuesta menos de 1 µs.
+
+### Pruebas (S3)
+
+| Prueba | Dónde |
+|---|---|
+| Suavizado: extremos, cota, esquinas, curvas cerradas | `ocs_geo::surface` |
+| `SHOW` y `SMOOTH`: componentes ocultos, más vértices al suavizar, guardado en la definición, `NONE`, valores no válidos | `app::geo_surface` |
+| Barra de estado: cota y nombre bajo el cursor, nada fuera, con y sin CRS; caché tras borrar, deshacer y reabrir un DXF | `app::geo_surface` |
+| Diálogo: formulario nuevo, examinar, crear, cambiar estilo y aplicar, ir a, error mostrado sin cambios, borrar, archivo inexistente, cerrar | `app::geo_surface` |
+| Cada botón de la cinta ejecuta un comando conocido | `app::geo_panel` |
+| Todas las etiquetas del diálogo están en el catálogo | `ui::window::geo_surface` |
+
+### Archivos (S3)
+
+| Archivo | Cambio |
+|---|---|
+| `crates/ocs_geo/src/surface/contours.rs` | `Contour::smoothed` |
+| `src/app/geo_surface.rs` | estilos, caché, cota bajo el cursor, controlador del diálogo |
+| `src/ui/window/geo_surface.rs` | **nuevo**: vista del diálogo |
+| `src/app/geo_tools.rs` | la barra de estado añade la cota de la superficie |
+| `src/app/geo_crs.rs` | `GeoState`: caché y estado del diálogo |
+| `src/app/mod.rs`, `update/mod.rs`, `view/modal.rs`, `ui/window/mod.rs` | variante de diálogo y de mensaje (igual que GEOLAYERS) |
+| `src/io/gis_files.rs` | selector de archivos de puntos |
+| `src/modules/geospatial/mod.rs`, `src/locale_catalog.rs`, `assets/icons/geo/` | grupo de la cinta, etiquetas, iconos |
+| `locales/*` | grupos `geo-surface` (estado) y `geo-surface-panel` (diálogo) |
+
+## 9. Limitaciones
 
 - Sin **líneas de rotura**. Las fuentes acordadas son solo archivos CSV, pero
   `spade` las admite si más adelante se añaden polilíneas del dibujo.
@@ -248,8 +337,6 @@ capas propias, así que se pueden apagar o colorear por capa:
   fuera, así que el borde resultante sigue las aristas de la malla. En S2
   todavía no se pueden indicar contornos desde el comando.
 - Las curvas de nivel no se suavizan (fase S3, como opción de estilo).
-- Por ahora la superficie solo se maneja con el comando. El diálogo, la
-  cinta, los estilos y la cota bajo el cursor son la fase S3.
 - Una superficie muy grande (cientos de miles de puntos) ocupa mucho en el
   archivo, porque guarda sus puntos y sus mallas, y se dibuja como
   entidades normales. El dibujo en GPU propio es la fase S5.

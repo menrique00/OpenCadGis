@@ -227,3 +227,20 @@ fn large_point_clouds_build_quickly() {
     assert!(tin.triangles.len() > 2 * (n - r.duplicates) - 2000);
     assert!(hits > 99_000);
 }
+
+#[test]
+fn smoothing_rounds_corners_and_keeps_ends_and_elevation() {
+    let open = Contour { elevation: 12.0, major: true, points: vec![[0.0, 0.0, 12.0], [10.0, 0.0, 12.0], [10.0, 10.0, 12.0]], closed: false };
+    let s = open.smoothed(2);
+    assert_eq!(s.points.first(), open.points.first());
+    assert_eq!(s.points.last(), open.points.last());
+    assert!(s.points.len() > open.points.len());
+    assert!(s.points.iter().all(|p| p[2] == 12.0) && s.major && s.elevation == 12.0);
+    // The corner (10, 0) is cut off.
+    assert!(!s.points.contains(&[10.0, 0.0, 12.0]));
+    let square = Contour { elevation: 1.0, major: false, points: vec![[0.0, 0.0, 1.0], [4.0, 0.0, 1.0], [4.0, 4.0, 1.0], [0.0, 4.0, 1.0]], closed: true };
+    let s = square.smoothed(1);
+    assert_eq!(s.points.len(), 8);
+    assert!(s.closed && s.points.iter().all(|p| (0.0..=4.0).contains(&p[0]) && (0.0..=4.0).contains(&p[1])));
+    assert_eq!(square.smoothed(0), square);
+}
