@@ -356,3 +356,137 @@ fn the_dialog_creates_restyles_and_erases_surfaces() {
     let _ = app.update(Message::CloseModal);
     assert!(app.geo.surface_panel.is_none());
 }
+
+// ── Phase S4: analysis bands, triangle edges ────────────────────────────
+
+fn hatches<'a>(app: &'a OpenCADStudio, name: &str) -> Vec<&'a document::entities::Hatch> {
+    app.tabs[app.active_tab]
+        .scene
+        .document
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Hatch(h) if h.common.layer == layer(name, "ANALYSIS") => Some(&**h),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn elevation_analysis_draws_coloured_bands_that_cover_the_surface() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    let file = pnezd("elev.csv", 21);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE A \"{}\" ANALYSIS ELEVATION BANDS 5", file.display()));
+    assert_eq!(errors(&app), "");
+    let def = read(&app.tabs[i].scene.document, "A").unwrap();
+    assert_eq!((def.analysis, def.bands), (Analysis::Elevation, 5));
+    let hs = hatches(&app, "A");
+    assert_eq!(hs.len(), 5);
+    assert!(hs.iter().all(|h| h.is_solid && !h.paths.is_empty() && matches!(h.common.color, document::types::Color::Rgb { .. })));
+    // Distinct colours, low blue to high red.
+    let colors: std::collections::HashSet<_> = hs.iter().map(|h| format!("{:?}", h.common.color)).collect();
+    assert_eq!(colors.len(), 5);
+    // The bands cover the surface exactly.
+    let tin = app.surface_tins(i).remove(0).1;
+    let total: f64 = surface_bands(&tin, &def).iter().map(|b| b.area_2d).sum();
+    assert!((total - tin.stats().area_2d).abs() < 1e-6 * total, "{total}");
+    let lay = app.tabs[i].scene.document.layers.get(&layer("A", "ANALYSIS")).unwrap();
+    assert!(lay.transparency != document::types::Transparency::BY_LAYER, "see-through bands");
+    // Turning the analysis off removes the hatches.
+    let _ = app.dispatch_command("GEOSURFACE REBUILD A ANALYSIS NONE");
+    assert!(hatches(&app, "A").is_empty());
+}
+
+#[test]
+fn slope_analysis_uses_the_given_ranges() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    let file = pnezd("slope.csv", 21);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE B \"{}\" ANALYSIS SLOPE SLOPES \"0,2,4,8\"", file.display()));
+    assert_eq!(errors(&app), "");
+    let def = read(&app.tabs[i].scene.document, "B").unwrap();
+    assert_eq!((def.analysis, def.slopes.as_str()), (Analysis::Slope, "0,2,4,8"));
+    let tin = app.surface_tins(i).remove(0).1;
+    let bands = surface_bands(&tin, &def);
+    assert_eq!(bands.len(), 4);
+    assert_eq!(band_label(Analysis::Slope, &bands[3]), "≥ 8 %");
+    assert_eq!(band_label(Analysis::Slope, &bands[1]), "2 – 4 %");
+    assert_eq!(hatches(&app, "B").len(), bands.iter().filter(|b| !b.loops.is_empty()).count());
+    let total: f64 = bands.iter().map(|b| b.area_2d).sum();
+    assert!((total - tin.stats().area_2d).abs() < 1e-6 * total);
+    for bad in ["SLOPES \"5,2\"", "SLOPES x", "BANDS 1", "BANDS 50", "ANALYSIS HEAT"] {
+        app.command_line.last_error = None;
+        let _ = app.dispatch_command(&format!("GEOSURFACE REBUILD B {bad}"));
+        assert!(!errors(&app).is_empty(), "{bad}");
+    }
+    assert!(parse_slopes("0, 2.5 ,5").is_some() && parse_slopes("3").is_none());
+}
+
+#[test]
+fn triangle_edges_are_drawn_as_runs_covering_every_edge() {
+    let mut app = fresh();
+    let i = app.active_tab;
+    let file = pnezd("edges.csv", 12);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE C \"{}\" SHOW BORDER,EDGES", file.display()));
+    assert_eq!(errors(&app), "");
+    let runs: Vec<&Polyline3D> = app.tabs[i]
+        .scene
+        .document
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Polyline3D(p) if p.common.layer == layer("C", "EDGES") => Some(p),
+            _ => None,
+        })
+        .collect();
+    let tin = app.surface_tins(i).remove(0).1;
+    let segments: usize = runs.iter().map(|p| p.vertices.len() - 1).sum();
+    assert_eq!(segments, tin.edges().len());
+    assert!(runs.len() < segments / 3);
+    assert!(show_text(SHOW_DEFAULT) == "TIN,BORDER,MAJOR,MINOR", "edges off by default");
+}
+
+#[test]
+fn analysis_survives_dwg_and_dxf_and_the_status_shows_slope() {
+    for ext in ["dwg", "dxf"] {
+        let mut app = fresh();
+        let file = pnezd(&format!("an_{ext}.csv"), 14);
+        let _ = app.dispatch_command(&format!("GEOSURFACE CREATE D \"{}\" ANALYSIS ELEVATION BANDS 3 SHOW ALL", file.display()));
+        let n = surface_entities(&app, "D").len();
+        let path = temp(&format!("analysis.{ext}"));
+        let r = app.automation_op(&serde_json::json!({"op": "save", "path": path}).to_string());
+        assert_eq!(r["ok"], true, "{r}");
+        let mut back = OpenCADStudio::new_for_test();
+        let _ = back.automation_op(&serde_json::json!({"op": "open", "path": path}).to_string());
+        let d = read(&back.tabs[back.active_tab].scene.document, "D").unwrap();
+        assert_eq!((d.analysis, d.bands, d.show), (Analysis::Elevation, 3, SHOW_ALL), "{ext}");
+        assert_eq!(hatches(&back, "D").len(), 3, "{ext}");
+        assert_eq!(surface_entities(&back, "D").len(), n, "{ext}");
+        let at = glam::DVec3::new(E0 + 20.0, N0 + 20.0, 0.0);
+        let (label, _) = back.geo_status_with_cursor(back.active_tab, at).unwrap();
+        assert!(label.contains('%') && label.contains('D'), "{label}");
+    }
+}
+
+#[test]
+fn the_dialog_sets_the_analysis_and_shows_its_legend() {
+    use crate::ui::window::geo_surface::{AnalysisChoice, SurfaceMsg as M};
+    let mut app = fresh();
+    let file = pnezd("legend.csv", 15);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE L \"{}\"", file.display()));
+    let _ = app.dispatch_command("GEOSURFACE");
+    let _ = app.update(Message::GeoSurface(M::Select("L".into())));
+    assert!(app.geo.surface_panel.as_ref().unwrap().rows[0].legend.is_empty());
+    let _ = app.update(Message::GeoSurface(M::Analysis(AnalysisChoice(1))));
+    let _ = app.update(Message::GeoSurface(M::Bands("4".into())));
+    let _ = app.update(Message::GeoSurface(M::Apply));
+    let st = app.geo.surface_panel.as_ref().unwrap();
+    assert_eq!(st.note.as_ref().map(|n| n.0), Some(true), "{:?}", st.note);
+    let legend = &st.rows[0].legend;
+    assert_eq!(legend.len(), 4);
+    assert!((legend.iter().map(|l| l.percent).sum::<f64>() - 100.0).abs() < 1e-6);
+    assert_eq!(st.analysis, AnalysisChoice(1));
+    let _ = app.update(Message::GeoSurface(M::Analysis(AnalysisChoice(2))));
+    let _ = app.update(Message::GeoSurface(M::Slopes("0,3,6".into())));
+    let _ = app.update(Message::GeoSurface(M::Apply));
+    assert_eq!(app.geo.surface_panel.as_ref().unwrap().rows[0].legend.len(), 3);
+}

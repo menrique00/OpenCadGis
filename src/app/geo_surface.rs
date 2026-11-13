@@ -5,7 +5,8 @@
 //! |---|---|
 //! | `GEOSURFACE CREATE name "file.csv" [FORMAT f] [MAXEDGE m] [INTERVAL m] [MAJOR n] [BASE z] [DUPLICATES FIRST\|LAST\|AVERAGE] [CRS id]` | reads the points, builds the surface, draws it |
 //! | `GEOSURFACE REBUILD name [options]` | builds it again from its stored points (options may change) |
-//! | `… SHOW TIN,BORDER,MAJOR,MINOR \| ALL \| NONE` · `… SMOOTH 0–3` | display style: drawn components, contour smoothing |
+//! | `… SHOW TIN,BORDER,MAJOR,MINOR,EDGES \| ALL \| NONE` · `… SMOOTH 0–3` | display style: drawn components, contour smoothing |
+//! | `… ANALYSIS NONE\|ELEVATION\|SLOPE` · `… BANDS n` · `… SLOPES "0,2,5,10"` | analysis bands as coloured hatches, with their areas (S4) |
 //! | `GEOSURFACE` / `GEOSURFACE NEW` | the Surfaces dialog / its new-surface form |
 //! | `GEOSURFACE ERASE name` | removes the surface and its drawing |
 //! | `GEOSURFACE ?` / `GEOSURFACE ? name` | lists the surfaces / one surface |
@@ -69,6 +70,12 @@ pub(crate) struct SurfaceDef {
     pub show: u8,
     /// Contour smoothing rounds (0 = exact TIN contours).
     pub smooth: u8,
+    /// Analysis bands drawn (S4).
+    pub analysis: Analysis,
+    /// Number of equal elevation bands.
+    pub bands: u32,
+    /// Slope range limits, in percent (`0,2,5,10`).
+    pub slopes: String,
     /// Points in drawing coordinates.
     pub points: Vec<[f64; 3]>,
 }
@@ -77,10 +84,59 @@ pub(crate) const SHOW_TIN: u8 = 1;
 pub(crate) const SHOW_BORDER: u8 = 2;
 pub(crate) const SHOW_MAJOR: u8 = 4;
 pub(crate) const SHOW_MINOR: u8 = 8;
-pub(crate) const SHOW_ALL: u8 = 15;
+/// Triangle edges as lines (S4): visible in plan, heavier; off by default.
+pub(crate) const SHOW_EDGES: u8 = 16;
+pub(crate) const SHOW_ALL: u8 = 31;
+/// What a new surface shows: everything but the triangle edges.
+pub(crate) const SHOW_DEFAULT: u8 = SHOW_TIN | SHOW_BORDER | SHOW_MAJOR | SHOW_MINOR;
 /// Component bits and their names in `SHOW` (and layer suffixes).
-pub(crate) const COMPONENTS: [(u8, &str); 4] =
-    [(SHOW_TIN, "TIN"), (SHOW_BORDER, "BORDER"), (SHOW_MAJOR, "MAJOR"), (SHOW_MINOR, "MINOR")];
+pub(crate) const COMPONENTS: [(u8, &str); 5] =
+    [(SHOW_TIN, "TIN"), (SHOW_BORDER, "BORDER"), (SHOW_MAJOR, "MAJOR"), (SHOW_MINOR, "MINOR"), (SHOW_EDGES, "EDGES")];
+
+/// Surface analysis drawn as coloured bands (S4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Analysis {
+    #[default]
+    None,
+    Elevation,
+    Slope,
+}
+
+impl Analysis {
+    pub(crate) fn parse(s: &str) -> Option<Analysis> {
+        match s.trim().to_ascii_uppercase().as_str() {
+            "NONE" | "OFF" => Some(Analysis::None),
+            "ELEVATION" | "ELEVATIONS" | "Z" => Some(Analysis::Elevation),
+            "SLOPE" | "SLOPES" => Some(Analysis::Slope),
+            _ => None,
+        }
+    }
+}
+
+/// Default slope ranges, in percent (Civil 3D-like).
+pub(crate) const DEFAULT_SLOPES: &str = "0,2,5,10,15,25";
+
+/// `0,2,5,10` (percent, ascending) → ratios.
+pub(crate) fn parse_slopes(s: &str) -> Option<Vec<f64>> {
+    let v: Option<Vec<f64>> = s.split([',', ';', ' ']).filter(|p| !p.trim().is_empty()).map(|p| number(p).filter(|x| *x >= 0.0)).collect();
+    let v = v?;
+    (v.len() >= 2 && v.len() <= 20 && v.windows(2).all(|w| w[0] < w[1])).then(|| v.iter().map(|p| p / 100.0).collect())
+}
+
+/// Colour of band `k` of `n`: blue → green → yellow → red for elevations,
+/// green → yellow → red for slopes.
+pub(crate) fn band_color(analysis: Analysis, k: usize, n: usize) -> (u8, u8, u8) {
+    let stops: &[(u8, u8, u8)] = match analysis {
+        Analysis::Slope => &[(46, 160, 67), (240, 200, 40), (230, 120, 30), (200, 30, 30)],
+        _ => &[(40, 90, 200), (40, 180, 200), (60, 170, 80), (230, 210, 60), (230, 120, 40), (190, 40, 40)],
+    };
+    let t = if n <= 1 { 0.0 } else { k as f64 / (n - 1) as f64 };
+    let f = t * (stops.len() - 1) as f64;
+    let (i, frac) = ((f.floor() as usize).min(stops.len() - 2), f - f.floor().min((stops.len() - 2) as f64));
+    let (a, b) = (stops[i], stops[i + 1]);
+    let mix = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * frac).round().clamp(0.0, 255.0) as u8;
+    (mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
+}
 
 /// `TIN,BORDER` · `ALL` · `NONE` → component bits.
 pub(crate) fn parse_show(s: &str) -> Option<u8> {
@@ -132,6 +188,9 @@ struct Args {
     crs: Option<String>,
     show: Option<u8>,
     smooth: Option<u8>,
+    analysis: Option<Analysis>,
+    bands: Option<u32>,
+    slopes: Option<String>,
 }
 
 fn number(s: &str) -> Option<f64> {
@@ -184,8 +243,11 @@ fn decode(x: &XRecord) -> Option<SurfaceDef> {
         interval: 1.0,
         base: 0.0,
         major_every: 5,
-        show: SHOW_ALL,
+        show: SHOW_DEFAULT,
         smooth: 0,
+        analysis: Analysis::None,
+        bands: 6,
+        slopes: DEFAULT_SLOPES.into(),
         points: Vec::new(),
     };
     let mut tagged = false;
@@ -205,6 +267,15 @@ fn decode(x: &XRecord) -> Option<SurfaceDef> {
             (71, XRecordValue::Int16(v)) => d.major_every = (*v).max(0) as u32,
             (72, XRecordValue::Int16(v)) => d.show = (*v).clamp(0, SHOW_ALL as i16) as u8,
             (73, XRecordValue::Int16(v)) => d.smooth = (*v).clamp(0, 3) as u8,
+            (74, XRecordValue::Int16(v)) => {
+                d.analysis = match v {
+                    1 => Analysis::Elevation,
+                    2 => Analysis::Slope,
+                    _ => Analysis::None,
+                }
+            }
+            (75, XRecordValue::Int16(v)) => d.bands = (*v).clamp(2, 20) as u32,
+            (304, XRecordValue::String(s)) if parse_slopes(s).is_some() => d.slopes = s.clone(),
             (40, XRecordValue::Double(v)) if v.is_finite() => d.duplicate_tolerance = v.max(0.0),
             (41, XRecordValue::Double(v)) => d.max_edge_length = (v.is_finite() && *v > 0.0).then_some(*v),
             (42, XRecordValue::Double(v)) if v.is_finite() && *v > 0.0 => d.interval = *v,
@@ -248,6 +319,9 @@ pub(crate) fn write(doc: &mut Document, def: &SurfaceDef) {
         XRecordEntry::new(71, XRecordValue::Int16(def.major_every.min(i16::MAX as u32) as i16)),
         XRecordEntry::new(72, XRecordValue::Int16(def.show as i16)),
         XRecordEntry::new(73, XRecordValue::Int16(def.smooth as i16)),
+        XRecordEntry::new(74, XRecordValue::Int16(def.analysis as i16)),
+        XRecordEntry::new(75, XRecordValue::Int16(def.bands as i16)),
+        XRecordEntry::string(304, &def.slopes),
         XRecordEntry::new(40, XRecordValue::Double(def.duplicate_tolerance)),
         XRecordEntry::new(41, XRecordValue::Double(def.max_edge_length.unwrap_or(0.0))),
         XRecordEntry::new(42, XRecordValue::Double(def.interval)),
@@ -309,10 +383,44 @@ pub(crate) fn remove(doc: &mut Document, name: &str) -> bool {
 // ── Drawing ─────────────────────────────────────────────────────────────
 
 /// The entities that draw a surface (untagged, without layer).
-fn drawing(tin: &Tin, contours: &[ocs_geo::surface::Contour], show: u8, smooth: u8) -> Vec<(&'static str, EntityType)> {
+fn drawing(tin: &Tin, contours: &[ocs_geo::surface::Contour], def: &SurfaceDef, bands: &[ocs_geo::surface::Band]) -> Vec<(&'static str, EntityType)> {
+    let (show, smooth) = (def.show, def.smooth);
     let mut out = Vec::new();
+    // Bands first: drawn under the lines.
+    let z = tin.stats().min_z;
+    for (k, b) in bands.iter().enumerate() {
+        if b.loops.is_empty() {
+            continue;
+        }
+        let mut h = document::entities::Hatch::solid();
+        h.elevation = z;
+        for l in &b.loops {
+            let mut path = document::entities::BoundaryPath::new();
+            path.add_edge(document::entities::BoundaryEdge::Polyline(document::entities::PolylineEdge::new(
+                l.iter().map(|p| Vector2::new(p[0], p[1])).collect(),
+                true,
+            )));
+            h.add_path(path);
+        }
+        let (r, g, bl) = band_color(def.analysis, k, bands.len());
+        h.common.color = document::types::Color::Rgb { r, g, b: bl };
+        out.push(("ANALYSIS", EntityType::Hatch(Box::new(h))));
+    }
     if show & SHOW_TIN != 0 {
         triangles(tin, &mut out);
+    }
+    if show & SHOW_EDGES != 0 {
+        for run in tin.edge_runs() {
+            let pl = Polyline3D::from_points(
+                run.iter()
+                    .map(|&v| {
+                        let p = tin.vertices[v as usize];
+                        Vector3::new(p[0], p[1], p[2])
+                    })
+                    .collect(),
+            );
+            out.push(("EDGES", EntityType::Polyline3D(pl)));
+        }
     }
     if show & SHOW_BORDER != 0 {
         border(tin, &mut out);
@@ -405,6 +513,27 @@ fn chain_edges(edges: &[[u32; 2]]) -> Vec<(Vec<u32>, bool)> {
     out
 }
 
+/// The analysis bands of a surface (empty without analysis).
+pub(crate) fn surface_bands(tin: &Tin, def: &SurfaceDef) -> Vec<ocs_geo::surface::Band> {
+    match def.analysis {
+        Analysis::None => Vec::new(),
+        Analysis::Elevation => {
+            let st = tin.stats();
+            tin.elevation_bands(&ocs_geo::surface::equal_breaks(st.min_z, st.max_z, def.bands.max(2) as usize))
+        }
+        Analysis::Slope => tin.slope_bands(&parse_slopes(&def.slopes).unwrap_or_else(|| parse_slopes(DEFAULT_SLOPES).unwrap())),
+    }
+}
+
+/// `12.50 – 15.00` (elevations) or `5 – 10 %` / `≥ 25 %` (slopes).
+pub(crate) fn band_label(analysis: Analysis, b: &ocs_geo::surface::Band) -> String {
+    match analysis {
+        Analysis::Slope if b.high.is_infinite() => format!("≥ {} %", b.low * 100.0),
+        Analysis::Slope => format!("{} – {} %", b.low * 100.0, b.high * 100.0),
+        _ => format!("{:.2} – {:.2}", b.low, b.high),
+    }
+}
+
 // ── Triangulation cache ─────────────────────────────────────────────────
 
 /// Identifies a definition's content without decoding it: the entry list's
@@ -486,26 +615,35 @@ impl OpenCADStudio {
             return None;
         }
         let (name, z) = self.surface_elevation(i, cursor.x, cursor.y)?;
-        Some(crate::tr!("geo-surface", "status", z = format!("{z:.3}"), name = name))
+        let slope = self
+            .surface_tins(i)
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .and_then(|(_, t)| t.slope_at(cursor.x, cursor.y))
+            .map_or_else(String::new, |s| format!("{:.1}", s.grade * 100.0));
+        Some(crate::tr!("geo-surface", "status", z = format!("{z:.3}"), slope = slope, name = name))
     }
 }
 
 // ── Surfaces dialog ─────────────────────────────────────────────────────
 
-use crate::ui::window::geo_surface::{DupChoice, Row as PanelRow, State as PanelState, SurfaceMsg};
+use crate::ui::window::geo_surface::{AnalysisChoice, DupChoice, LegendRow, Row as PanelRow, State as PanelState, SurfaceMsg};
 
 /// Options of the form as GEOSURFACE arguments.
 fn panel_options(s: &PanelState) -> String {
     let edge = if s.max_edge.trim().is_empty() { "0" } else { s.max_edge.trim() };
     let or = |v: &str, d: &'static str| if v.trim().is_empty() { d.to_string() } else { v.trim().to_string() };
     format!(
-        "MAXEDGE {edge} DUPLICATES {} INTERVAL {} MAJOR {} BASE {} SMOOTH {} SHOW {}",
+        "MAXEDGE {edge} DUPLICATES {} INTERVAL {} MAJOR {} BASE {} SMOOTH {} SHOW {} ANALYSIS {} BANDS {} SLOPES \"{}\"",
         s.duplicates.word(),
         or(&s.interval, "1"),
         or(&s.major, "5"),
         or(&s.base, "0"),
         s.smooth,
-        show_text(s.show)
+        show_text(s.show),
+        s.analysis.word(),
+        or(&s.bands, "6"),
+        or(&s.slopes, DEFAULT_SLOPES)
     )
 }
 
@@ -538,6 +676,17 @@ impl OpenCADStudio {
             .filter_map(|d| {
                 let tin = tins.iter().find(|(n, _)| *n == d.name)?.1.clone();
                 let st = tin.stats();
+                let bands = surface_bands(&tin, d);
+                let legend = bands
+                    .iter()
+                    .enumerate()
+                    .map(|(k, b)| LegendRow {
+                        color: band_color(d.analysis, k, bands.len()),
+                        range: band_label(d.analysis, b),
+                        area: b.area_2d,
+                        percent: if st.area_2d > 0.0 { 100.0 * b.area_2d / st.area_2d } else { 0.0 },
+                    })
+                    .collect();
                 Some(PanelRow {
                     name: d.name.clone(),
                     points: st.points,
@@ -549,6 +698,7 @@ impl OpenCADStudio {
                     area_3d: st.area_3d,
                     source: d.source.clone(),
                     format: d.format.clone(),
+                    legend,
                 })
             })
             .collect();
@@ -571,6 +721,9 @@ impl OpenCADStudio {
             state.base = d.base.to_string();
             state.smooth = d.smooth;
             state.show = d.show;
+            state.analysis = AnalysisChoice(d.analysis as u8);
+            state.bands = d.bands.to_string();
+            state.slopes = d.slopes.clone();
         }
     }
 
@@ -606,6 +759,9 @@ impl OpenCADStudio {
             SurfaceMsg::Base(v) => s.base = v,
             SurfaceMsg::Smooth(n) => s.smooth = n.min(3),
             SurfaceMsg::Show(bit, on) => s.show = if on { s.show | bit } else { s.show & !bit },
+            SurfaceMsg::Analysis(a) => s.analysis = a,
+            SurfaceMsg::Bands(v) => s.bands = v,
+            SurfaceMsg::Slopes(v) => s.slopes = v,
             SurfaceMsg::Browse => {
                 self.geo.surface_panel = Some(s);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -784,6 +940,27 @@ impl OpenCADStudio {
                         return None;
                     }
                 },
+                "ANALYSIS" => match Analysis::parse(v) {
+                    Some(a) => out.analysis = Some(a),
+                    None => {
+                        bad(self);
+                        return None;
+                    }
+                },
+                "BANDS" => match v.trim().parse::<u32>() {
+                    Ok(n) if (2..=20).contains(&n) => out.bands = Some(n),
+                    _ => {
+                        bad(self);
+                        return None;
+                    }
+                },
+                "SLOPES" => match parse_slopes(v) {
+                    Some(_) => out.slopes = Some(v.trim().to_string()),
+                    None => {
+                        bad(self);
+                        return None;
+                    }
+                },
                 "SMOOTH" => match v.trim().parse::<u8>() {
                     Ok(n) if n <= 3 => out.smooth = Some(n),
                     _ => {
@@ -829,8 +1006,11 @@ impl OpenCADStudio {
                 interval: 1.0,
                 base: 0.0,
                 major_every: 5,
-                show: SHOW_ALL,
+                show: SHOW_DEFAULT,
                 smooth: 0,
+                analysis: Analysis::None,
+                bands: 6,
+                slopes: DEFAULT_SLOPES.into(),
                 points,
             };
             (def, opts)
@@ -862,6 +1042,15 @@ impl OpenCADStudio {
         }
         if let Some(v) = opts_from.smooth {
             def.smooth = v;
+        }
+        if let Some(v) = opts_from.analysis {
+            def.analysis = v;
+        }
+        if let Some(v) = opts_from.bands {
+            def.bands = v;
+        }
+        if let Some(v) = opts_from.slopes {
+            def.slopes = v;
         }
         self.surface_apply(i, def, if create { "GEOSURFACE CREATE" } else { "GEOSURFACE REBUILD" });
     }
@@ -973,7 +1162,8 @@ impl OpenCADStudio {
                 return;
             }
         };
-        let parts = drawing(&tin, &contours, def.show, def.smooth);
+        let bands = surface_bands(&tin, &def);
+        let parts = drawing(&tin, &contours, &def, &bands);
 
         self.push_undo_snapshot(i, undo_label);
         let scene = &mut self.tabs[i].scene;
@@ -983,10 +1173,15 @@ impl OpenCADStudio {
         }
         let doc = &mut scene.document;
         write(doc, &def);
-        for (part, color) in [("TIN", 8), ("BORDER", 3), ("MAJOR", 30), ("MINOR", 32)] {
+        for (part, color) in [("TIN", 8), ("BORDER", 3), ("MAJOR", 30), ("MINOR", 32), ("EDGES", 9), ("ANALYSIS", 7)] {
             let l = layer(&def.name, part);
-            if doc.layers.get(&l).is_none() {
-                let _ = doc.layers.add(document::tables::Layer::with_color(&l, document::types::Color::from_index(color)));
+            if doc.layers.get(&l).is_none() && parts.iter().any(|(p, _)| *p == part) {
+                let mut lay = document::tables::Layer::with_color(&l, document::types::Color::from_index(color));
+                if part == "ANALYSIS" {
+                    // Bands over a map: see through them.
+                    lay.transparency = document::types::Transparency::from_percent(0.45);
+                }
+                let _ = doc.layers.add(lay);
             }
         }
         if !doc.app_ids.contains(APP) {
@@ -1035,6 +1230,20 @@ impl OpenCADStudio {
             min = format!("{:.3}", stats.min_z),
             max = format!("{:.3}", stats.max_z)
         ));
+        self.report_bands(def.analysis, &bands, stats.area_2d);
+    }
+
+    /// One line per analysis band: range, plan area, share.
+    fn report_bands(&mut self, analysis: Analysis, bands: &[ocs_geo::surface::Band], total: f64) {
+        for b in bands {
+            self.command_line.push_info(&crate::tr!(
+                "geo-surface",
+                "band",
+                range = band_label(analysis, b),
+                area = format!("{:.1}", b.area_2d),
+                percent = format!("{:.1}", if total > 0.0 { 100.0 * b.area_2d / total } else { 0.0 })
+            ));
+        }
     }
 
     fn surface_erase(&mut self, i: usize, name: &str) {

@@ -8,7 +8,7 @@ estilo de Civil 3D. **La fuente de datos son archivos CSV.**
 | **S1** | Motor: triangulación, filtros, consultas, curvas de nivel, estadísticas | ✅ este documento |
 | **S2** | Importación CSV (con y sin cabecera: PNEZD, PENZD, ENZ…), comando `GEOSURFACE`, guardado en el DWG | ✅ |
 | **S3** | Cinta, diálogo *Superficies*, estilos (componentes, suavizado), cota bajo el cursor | ✅ |
-| S4 | Análisis de elevación y pendiente (bandas) | pendiente |
+| **S4** | Análisis de elevación y pendiente (bandas con áreas), aristas de triángulos | ✅ |
 | S5 | Volúmenes y comparación; dibujo en GPU para superficies muy grandes | pendiente |
 
 ## 1. Motor (`ocs_geo::surface`, Fase S1)
@@ -153,8 +153,11 @@ Todas en `crates/ocs_geo/src/surface/tests.rs`, con coordenadas UTM reales
 | `BASE` | cota de referencia de las curvas | 0 |
 | `DUPLICATES` | `FIRST`, `LAST`, `AVERAGE` | `LAST` |
 | `CRS` | CRS de los puntos, si no es el del dibujo | — |
-| `SHOW` | componentes dibujados: `TIN`, `BORDER`, `MAJOR`, `MINOR` separados por comas, `ALL` o `NONE` (S3) | `ALL` |
+| `SHOW` | componentes dibujados: `TIN`, `BORDER`, `MAJOR`, `MINOR`, `EDGES` (S4) separados por comas, `ALL` o `NONE` | todos menos `EDGES` |
 | `SMOOTH` | suavizado de las curvas, 0–3 pasadas (S3) | 0 |
+| `ANALYSIS` | `NONE`, `ELEVATION`, `SLOPE` (S4) | `NONE` |
+| `BANDS` | número de bandas de elevación iguales, 2–20 (S4) | 6 |
+| `SLOPES` | límites de las bandas de pendiente en %, ascendentes (S4) | `"0,2,5,10,15,25"` |
 
 **Ejemplo**:
 
@@ -193,7 +196,8 @@ que la configuración geoespacial (`OCS_GEOSPATIAL`).
 | 302 / 303 | archivo de origen y formato con que se leyó (informativos) |
 | 70 | duplicados: 0 primero, 1 último, 2 media |
 | 71 | maestra cada n curvas |
-| 72 / 73 | componentes dibujados (bits: 1 TIN, 2 borde, 4 maestras, 8 secundarias) / suavizado (S3; si faltan, todo visible y sin suavizado) |
+| 72 / 73 | componentes dibujados (bits: 1 TIN, 2 borde, 4 maestras, 8 secundarias, 16 aristas) / suavizado (S3; si faltan, todo visible menos aristas y sin suavizado) |
+| 74 / 75 / 304 | análisis (0 ninguno, 1 elevación, 2 pendiente) / nº de bandas / rangos de pendiente en % (S4) |
 | 40 / 41 | tolerancia de duplicados / longitud máxima de arista (0 = ninguna) |
 | 42 / 43 | intervalo y cota base de las curvas |
 | 10 (repetido) | cada punto, en coordenadas del dibujo |
@@ -329,7 +333,82 @@ longitud, y aparece aunque el dibujo no tenga CRS.
 | `src/modules/geospatial/mod.rs`, `src/locale_catalog.rs`, `assets/icons/geo/` | grupo de la cinta, etiquetas, iconos |
 | `locales/*` | grupos `geo-surface` (estado) y `geo-surface-panel` (diálogo) |
 
-## 9. Limitaciones
+## 9. Análisis (Fase S4)
+
+### Bandas de elevación y de pendiente (`ocs_geo::surface::analysis`)
+
+| Función | Resultado |
+|---|---|
+| `Tin::elevation_bands(límites)` | Una banda por intervalo `[límite k, límite k+1]`. Cada triángulo se **recorta entre los dos planos de cota**, así que los bordes de las bandas coinciden con las curvas de nivel |
+| `Tin::slope_bands(límites)` | Una banda por rango de pendiente; la última no tiene límite superior. Cada triángulo tiene una sola pendiente y entra entero en su banda |
+| `equal_breaks(mín, máx, n)` | `n` intervalos iguales |
+| `Tin::edge_runs()` | Las aristas de los triángulos agrupadas en recorridos largos, cada arista una vez |
+
+Cada banda devuelve su **área en planta** y sus **contornos cerrados**: los
+exteriores en sentido antihorario y los huecos en horario.
+- Los contornos se forman con las aristas de los trozos. Una arista
+  compartida por dos trozos de la misma banda aparece una vez en cada
+  sentido y se anula.
+- Los puntos se identifican por vértice de la malla, o por arista de la
+  malla y nivel, igual que en las curvas. Por eso la anulación es exacta,
+  sin tolerancias.
+- Los vértices colineales de los lados rectos se eliminan.
+
+### En el dibujo
+
+- Capa `SURF-<nombre>-ANALYSIS`, con un **45 % de transparencia** para que se
+  vea el mapa debajo. Cada banda es un **sombreado sólido** de su color:
+  - **elevación**: de azul (cotas bajas) a verde, amarillo y rojo (altas);
+  - **pendiente**: de verde (llano) a amarillo, naranja y rojo (fuerte).
+- Los sombreados se dibujan debajo de las líneas y se ven en todos los
+  modos de vista, también en alambre 2D.
+- Al crear o reconstruir, la línea de comandos lista cada banda con su rango,
+  su área en planta y su porcentaje de la superficie.
+- La **barra de estado** muestra la cota y la **pendiente** bajo el cursor:
+  `Z 12.345 · 4.2 % Terreno`.
+
+### Aristas de triángulos (`SHOW …,EDGES`)
+
+Polilíneas 3D en la capa `SURF-<nombre>-EDGES`, agrupadas en recorridos
+largos: unos 3 a 4 segmentos por polilínea. Así se ve toda la malla en
+planta, mientras que el `PolyfaceMesh` de la capa `TIN` sirve para la vista
+3D y sombreada. Están **desactivadas por defecto**, porque una superficie
+grande tiene muchas aristas.
+
+### Diálogo
+
+La sección *Análisis* ofrece:
+- *Bandas por*: ninguno, elevación o pendiente;
+- el número de bandas de elevación;
+- los rangos de pendiente;
+- la casilla *Aristas de triángulos*.
+
+Con un análisis activo, las propiedades de la superficie muestran la
+**leyenda**: color, rango, área en planta y porcentaje de cada banda.
+
+### Comprobación en la aplicación real
+
+Con el levantamiento de 2400 puntos de Boca del Río sobre CARTO Voyager:
+
+- **Elevación**, 6 bandas: anillos concéntricos alrededor del montículo
+  (azul → rojo), cuyos bordes coinciden con las curvas. Las áreas suman la
+  superficie (22,7 + 19,4 + 40,6 + 8,1 + 5,3 + 3,9 = 100 %).
+- **Pendiente** `0,1,2,3,5`: llano en la cima y los bordes, laderas del
+  montículo en naranja; ninguna zona supera el 5 %.
+- **Aristas**: la malla completa visible en planta.
+
+### Pruebas (S4)
+
+| Prueba | Dónde |
+|---|---|
+| Bandas de un plano: franjas de igual área y rectángulos limpios; montículo: disco y anillo con hueco, áreas que suman la superficie; pendiente por rangos; recorridos de aristas | `ocs_geo::surface::analysis` |
+| Análisis de elevación: 5 sombreados sólidos de colores distintos, cubren la superficie, capa transparente; `NONE` los quita | `app::geo_surface` |
+| Análisis de pendiente con rangos propios, etiquetas, valores no válidos | `app::geo_surface` |
+| Aristas: cada arista una vez, en pocas polilíneas, desactivadas por defecto | `app::geo_surface` |
+| DWG y DXF: análisis y sombreados se conservan; la barra de estado da la pendiente | `app::geo_surface` |
+| Diálogo: elegir análisis, aplicar, leyenda que suma el 100 % | `app::geo_surface` |
+
+## 10. Limitaciones
 
 - Sin **líneas de rotura**. Las fuentes acordadas son solo archivos CSV, pero
   `spade` las admite si más adelante se añaden polilíneas del dibujo.

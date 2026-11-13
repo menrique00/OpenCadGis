@@ -15,9 +15,11 @@
 //!
 //! Network-free, GPU-free and `std`-only, like the rest of the crate.
 
+mod analysis;
 mod contours;
 pub mod points;
 
+pub use analysis::{equal_breaks, Band};
 pub use contours::{Contour, ContourOptions};
 pub use points::{read_points, PointFile, PointFileOptions, PointFormat, SurveyPoint};
 
