@@ -744,3 +744,114 @@ fn the_dialog_computes_shows_and_erases_volumes() {
     let _ = app.update(Message::GeoSurface(M::VolCreate));
     assert_eq!(app.geo.surface_panel.as_ref().unwrap().note.as_ref().map(|n| n.0), Some(false));
 }
+
+// ── Phase S6: large surfaces (measurement, run on demand in release) ────
+
+/// `cargo test --release --lib s6_large_surface_costs -- --ignored --nocapture`
+#[test]
+#[ignore = "measurement; run in release"]
+fn s6_large_surface_costs() {
+    use std::time::Instant;
+    let n: usize = std::env::var("S6_N").ok().and_then(|v| v.parse().ok()).unwrap_or(500);
+    let f = penz("s6_big.csv", n, 1.0, 0.0, |x, y| 10.0 + 3.0 * (x / 37.0).sin() + 2.0 * (y / 23.0).cos());
+    let mut app = fresh();
+    let i = app.active_tab;
+    let t = Instant::now();
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Big \"{}\" FORMAT PENZ INTERVAL 0.5 SHOW TIN,BORDER,MAJOR,MINOR", f.display()));
+    assert_eq!(errors(&app), "");
+    eprintln!("[s6] {} points: create {:.2} s", n * n, t.elapsed().as_secs_f64());
+    app.tabs[i].scene.fit_all();
+    let bounds = iced::Rectangle { x: 0.0, y: 0.0, width: 1600.0, height: 900.0 };
+    let (view_rot, eye) = {
+        let c = app.tabs[i].scene.camera.borrow();
+        (c.view_proj_rte(bounds), c.eye())
+    };
+    let p = iced::Point::new(800.0, 450.0);
+    // First call builds the interaction caches.
+    let t = Instant::now();
+    let first = app.tabs[i].scene.solid_click_hit(p, view_rot, eye, bounds, None);
+    eprintln!("[s6] first click {:.1} ms -> {first:?}", t.elapsed().as_secs_f64() * 1000.0);
+    for (what, hover) in [("click", false), ("hover", true)] {
+        let t = Instant::now();
+        let k = 20;
+        for j in 0..k {
+            let q = iced::Point::new(500.0 + j as f32 * 30.0, 450.0);
+            let _ = if hover {
+                app.tabs[i].scene.solid_hover_hit(q, view_rot, eye, bounds, None)
+            } else {
+                app.tabs[i].scene.solid_click_hit(q, view_rot, eye, bounds, None)
+            };
+        }
+        eprintln!("[s6] {what} {:.2} ms each", t.elapsed().as_secs_f64() * 1000.0 / k as f64);
+    }
+    for (ext, show) in [("dwg", ""), ("dxf", ""), ("dwg", "BORDER,MAJOR,MINOR"), ("dxf", "BORDER,MAJOR,MINOR")] {
+        if !show.is_empty() {
+            let _ = app.dispatch_command(&format!("GEOSURFACE REBUILD Big SHOW {show}"));
+        }
+        eprint!("[s6] SHOW {} ", if show.is_empty() { "TIN,BORDER,MAJOR,MINOR" } else { show });
+        let path = temp(&format!("s6_big.{ext}"));
+        let t = Instant::now();
+        let r = app.automation_op(&serde_json::json!({"op": "save", "path": path}).to_string());
+        assert_eq!(r["ok"], true);
+        let save = t.elapsed().as_secs_f64();
+        let size = std::fs::metadata(&path).unwrap().len() as f64 / 1e6;
+        let mut back = OpenCADStudio::new_for_test();
+        let t = Instant::now();
+        let r = back.automation_op(&serde_json::json!({"op": "open", "path": path}).to_string());
+        assert_eq!(r["ok"], true);
+        eprintln!("[s6] {ext}: {size:.1} MB, save {save:.2} s, open {:.2} s", t.elapsed().as_secs_f64());
+    }
+    // The pieces: points stored, mesh vertices, contour vertices.
+    let doc = &app.tabs[i].scene.document;
+    let (mut mesh_v, mut mesh_f, mut lw_v) = (0usize, 0usize, 0usize);
+    for e in doc.entities() {
+        match e {
+            EntityType::PolyfaceMesh(m) => {
+                mesh_v += m.vertices.len();
+                mesh_f += m.faces.len();
+            }
+            EntityType::LwPolyline(l) => lw_v += l.vertices.len(),
+            _ => {}
+        }
+    }
+    eprintln!("[s6] stored points {}, mesh vertices {mesh_v} faces {mesh_f}, contour vertices {lw_v}", read(doc, "Big").unwrap().points.len());
+}
+
+#[test]
+fn large_surfaces_skip_the_triangle_mesh_unless_asked() {
+    let n = 321; // 103 041 points > LARGE_SURFACE
+    let f = penz("s6_large_default.csv", n, 1.0, 0.0, |x, y| 10.0 + 0.01 * x + 0.02 * y);
+    let mut app = fresh();
+    let i = app.active_tab;
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Grande \"{}\" FORMAT PENZ INTERVAL 1", f.display()));
+    assert_eq!(errors(&app), "");
+    let def = read(&app.tabs[i].scene.document, "Grande").unwrap();
+    assert_eq!(def.show & SHOW_TIN, 0, "no mesh by default");
+    assert_eq!(def.show, SHOW_DEFAULT & !SHOW_TIN);
+    let ents = surface_entities(&app, "Grande");
+    assert!(!ents.iter().any(|(_, k)| *k == "mesh") && ents.iter().any(|(_, k)| *k == "border"));
+    // The surface still answers elevations (from its points, not the mesh).
+    assert!(app.surface_elevation(i, E0 + 100.0, N0 + 100.0).is_some());
+    // Asked for: drawn.
+    let _ = app.dispatch_command("GEOSURFACE REBUILD Grande SHOW TIN,BORDER");
+    assert!(surface_entities(&app, "Grande").iter().any(|(_, k)| *k == "mesh"));
+    let _ = app.dispatch_command("GEOSURFACE ERASE Grande");
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Grande \"{}\" FORMAT PENZ INTERVAL 1 SHOW TIN", f.display()));
+    assert_eq!(read(&app.tabs[i].scene.document, "Grande").unwrap().show, SHOW_TIN);
+    // A small surface keeps the full default.
+    let small = pnezd("s6_small_default.csv", 10);
+    let _ = app.dispatch_command(&format!("GEOSURFACE CREATE Chica \"{}\"", small.display()));
+    assert_eq!(read(&app.tabs[i].scene.document, "Chica").unwrap().show, SHOW_DEFAULT);
+}
+
+#[test]
+fn the_dialog_leaves_show_to_the_large_surface_default_until_touched() {
+    use crate::ui::window::geo_surface::SurfaceMsg as M;
+    let mut app = fresh();
+    let _ = app.dispatch_command("GEOSURFACE NEW");
+    let s = app.geo.surface_panel.as_ref().unwrap();
+    assert!(!panel_options(s).contains("SHOW"), "untouched new form: no SHOW");
+    let _ = app.update(Message::GeoSurface(M::Show(SHOW_EDGES, true)));
+    let s = app.geo.surface_panel.as_ref().unwrap();
+    assert!(panel_options(s).contains(&format!("SHOW {}", show_text(SHOW_DEFAULT | SHOW_EDGES))));
+}

@@ -189,6 +189,9 @@ pub(crate) struct State {
     pub base: String,
     pub smooth: u8,
     pub show: u8,
+    /// The user changed `show` in the new-surface form (otherwise a large
+    /// surface gets the large-surface default).
+    pub show_touched: bool,
     pub analysis: AnalysisChoice,
     pub bands: String,
     pub slopes: String,
@@ -221,6 +224,7 @@ impl Default for State {
             base: "0".into(),
             smooth: 0,
             show: 15,
+            show_touched: false,
             analysis: AnalysisChoice(0),
             bands: "6".into(),
             slopes: "0,2,5,10,15,25".into(),

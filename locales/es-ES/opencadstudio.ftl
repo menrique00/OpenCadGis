@@ -9492,6 +9492,7 @@ geo-surface =
     .created = Superficie { $name }: { $points } puntos, { $triangles } triángulos, { $contours } curvas de nivel, cotas de { $min } a { $max }. Capas SURF-{ $name }-*.
     .duplicates = { $count } puntos duplicados unidos.
     .removed = { $count } triángulos quitados por la longitud máxima.
+    .large-no-tin = { $count } puntos: no se dibuja la malla de triángulos (archivo y memoria mucho menores). Añada SHOW TIN para dibujarla.
     .erased = Superficie { $name } borrada.
     .list-none = El dibujo no tiene superficies.
     .list-item = { $name }: { $points } puntos, { $triangles } triángulos, cotas de { $min } a { $max }, área en planta { $area }, curvas cada { $interval }.

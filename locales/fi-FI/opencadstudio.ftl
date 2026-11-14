@@ -9489,6 +9489,7 @@ geo-surface =
     .created = Surface { $name }: { $points } points, { $triangles } triangles, { $contours } contours, elevations { $min } to { $max }. Layers SURF-{ $name }-*.
     .duplicates = { $count } duplicate points merged.
     .removed = { $count } triangles removed by the maximum length.
+    .large-no-tin = { $count } points: the triangle mesh is not drawn (much smaller file and memory). Add SHOW TIN to draw it.
     .erased = Surface { $name } erased.
     .list-none = The drawing has no surfaces.
     .list-item = { $name }: { $points } points, { $triangles } triangles, elevations { $min } to { $max }, plan area { $area }, contours every { $interval }.

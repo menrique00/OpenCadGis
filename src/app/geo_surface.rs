@@ -50,6 +50,9 @@ pub(crate) const APP: &str = "OCS_SURFACE";
 const VERSION: i32 = 1;
 /// Contour levels a surface may draw at most.
 const MAX_LEVELS: usize = 2000;
+/// Points above which a new surface is created without its triangle mesh
+/// unless SHOW asks for it (S6).
+pub(crate) const LARGE_SURFACE: usize = 100_000;
 /// Vertices of one polyface mesh (16-bit indices in DWG/DXF).
 const MAX_MESH_VERTICES: usize = 32_767;
 
@@ -650,13 +653,13 @@ fn panel_options(s: &PanelState) -> String {
     let edge = if s.max_edge.trim().is_empty() { "0" } else { s.max_edge.trim() };
     let or = |v: &str, d: &'static str| if v.trim().is_empty() { d.to_string() } else { v.trim().to_string() };
     format!(
-        "MAXEDGE {edge} DUPLICATES {} INTERVAL {} MAJOR {} BASE {} SMOOTH {} SHOW {} ANALYSIS {} BANDS {} SLOPES \"{}\"",
+        "MAXEDGE {edge} DUPLICATES {} INTERVAL {} MAJOR {} BASE {} SMOOTH {}{} ANALYSIS {} BANDS {} SLOPES \"{}\"",
         s.duplicates.word(),
         or(&s.interval, "1"),
         or(&s.major, "5"),
         or(&s.base, "0"),
         s.smooth,
-        show_text(s.show),
+        if s.creating && !s.show_touched { String::new() } else { format!(" SHOW {}", show_text(s.show)) },
         s.analysis.word(),
         or(&s.bands, "6"),
         or(&s.slopes, DEFAULT_SLOPES)
@@ -797,7 +800,10 @@ impl OpenCADStudio {
             SurfaceMsg::Major(v) => s.major = v,
             SurfaceMsg::Base(v) => s.base = v,
             SurfaceMsg::Smooth(n) => s.smooth = n.min(3),
-            SurfaceMsg::Show(bit, on) => s.show = if on { s.show | bit } else { s.show & !bit },
+            SurfaceMsg::Show(bit, on) => {
+                s.show = if on { s.show | bit } else { s.show & !bit };
+                s.show_touched = true;
+            }
             SurfaceMsg::Analysis(a) => s.analysis = a,
             SurfaceMsg::Bands(v) => s.bands = v,
             SurfaceMsg::Slopes(v) => s.slopes = v,
@@ -1149,8 +1155,17 @@ impl OpenCADStudio {
         if let Some(v) = opts_from.duplicates {
             def.duplicates = v;
         }
-        if let Some(v) = opts_from.show {
-            def.show = v;
+        match opts_from.show {
+            Some(v) => def.show = v,
+            // A new large surface without SHOW: no triangle mesh (S6). Its
+            // DWG/DXF records dominate the file and the memory; contours,
+            // border, analysis, volumes and the cursor elevation do not need it.
+            None if create && def.points.len() > LARGE_SURFACE => {
+                def.show &= !SHOW_TIN;
+                self.command_line
+                    .push_info(&crate::tr!("geo-surface", "large-no-tin", count = def.points.len().to_string()));
+            }
+            None => {}
         }
         if let Some(v) = opts_from.smooth {
             def.smooth = v;

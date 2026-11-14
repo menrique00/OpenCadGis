@@ -532,7 +532,83 @@ CARTO Voyager.
 | DWG y DXF: definición y dibujo idénticos; la barra de estado da Δz; al recalcular sale lo mismo | `app::geo_surface` |
 | Diálogo: botón de la cinta, volumen entre superficies y contra cota, cambio de estilo, borrar, errores | `app::geo_surface` |
 
-## 11. Limitaciones
+## 11. Superficies grandes (Fase S6)
+
+### Medición antes de decidir
+
+En release, sobre el DWG de Boca del Río con el mapa de fondo:
+
+| Superficie | Crear | Vista (captura) |
+|---|---|---|
+| 40 000 puntos (≈ 80 000 triángulos) | 0,6 s | 0,3 s |
+| 250 000 puntos (≈ 498 000 triángulos, 565 curvas) | 3,1–3,7 s | 0,3–0,56 s |
+
+El `PolyfaceMesh` ya se triangula una vez y se sube a la GPU, donde se
+reutiliza. Por eso **no se ha hecho un motor de dibujo propio**: tocaría el
+núcleo con mucho riesgo para ganar poco. Las mediciones señalaron dos
+problemas reales, y S6 resuelve esos dos.
+
+### 1. Selección con índice espacial (`scene::pick::mesh_bvh`)
+
+Al hacer clic o pasar el cursor, la selección probaba el rayo contra **todos**
+los triángulos de cada malla que tocaba: 11,7 ms por movimiento del ratón
+con 498 000 triángulos.
+
+- Ahora, las mallas de más de 4096 triángulos usan una jerarquía de cajas
+  (BVH, división por la mediana, hojas de 8 triángulos).
+- La jerarquía se construye en el primer uso y se guarda en una caché por
+  hilo de 32 entradas. La clave es la dirección y la longitud de los buffers
+  de la malla más una muestra de su contenido, así que una malla nueva o
+  editada crea su propia jerarquía.
+- El resultado es **idéntico** al del recorrido completo:
+  - las cajas se agrandan un poco hacia fuera;
+  - un nodo solo se descarta si su caja empieza más lejos que el mejor
+    impacto encontrado;
+  - las hojas usan la misma prueba rayo–triángulo.
+- La prueba lo comprueba bit a bit en 2000 rayos, en planta y oblicuos, sobre
+  una malla en coordenadas UTM.
+- Las mallas pequeñas siguen con el recorrido completo, sin cambios.
+- Esto mejora la selección de **cualquier** malla grande del programa, no solo
+  las superficies.
+
+| 250 000 puntos | Antes | Ahora |
+|---|---|---|
+| Clic o paso del cursor | 11,7 ms | 1,7 ms (el primer uso construye el índice: 157 ms) |
+
+### 2. Sin malla de triángulos por defecto en superficies grandes
+
+Lo que pesa en el archivo y en la memoria es la malla: el DXF escribe un
+VERTEX por vértice y otro por cara.
+- Desde S6, una superficie **nueva de más de 100 000 puntos**
+  (`LARGE_SURFACE`) creada sin `SHOW` no dibuja el componente TIN, y la línea
+  de comandos lo avisa.
+- Las curvas, el borde, el análisis, los volúmenes y la cota bajo el cursor no
+  dependen de la malla, porque se calculan desde los puntos.
+- `SHOW TIN` la dibuja cuando se quiera, por ejemplo para la vista 3D
+  sombreada.
+- En el diálogo pasa lo mismo mientras no se toquen las casillas de *Mostrar*
+  del formulario nuevo.
+
+| 250 000 puntos | Con malla | Sin malla (por defecto) |
+|---|---|---|
+| DWG | 19,4 MB · guardar 1,4 s · abrir 1,8 s | 3,8 MB · 0,15 s · 0,06 s |
+| DXF | 140 MB · guardar 1,2 s · abrir 6,6 s | 18 MB · 0,38 s · 0,61 s |
+| Crear (aplicación real) | 3,7 s | 1,65 s |
+| Memoria añadida (aplicación real) | ≈ 640 MB | ≈ 120 MB |
+
+La memoria del proceso también incluye el historial de deshacer: cada paso
+guarda una copia del documento, igual que con cualquier otra orden.
+
+### Pruebas (S6)
+
+| Prueba | Dónde |
+|---|---|
+| La jerarquía da el mismo impacto que el recorrido completo, bit a bit, en 2000 rayos; se reutiliza en caché; las mallas pequeñas no la usan | `scene::pick::hit_test` |
+| Superficie de 103 041 puntos: sin malla por defecto, con cota bajo el cursor, `SHOW TIN` la dibuja; una superficie pequeña conserva el valor por defecto completo | `app::geo_surface` |
+| El diálogo no envía `SHOW` hasta que se toca | `app::geo_surface` |
+| Medición bajo demanda: `cargo test --release --lib s6_large_surface_costs -- --ignored --nocapture` | `app::geo_surface` |
+
+## 12. Limitaciones
 
 - Sin **líneas de rotura**. Las fuentes acordadas son solo archivos CSV, pero
   `spade` las admite si más adelante se añaden polilíneas del dibujo.
@@ -540,10 +616,10 @@ CARTO Voyager.
   fuera, así que el borde resultante sigue las aristas de la malla. En S2
   todavía no se pueden indicar contornos desde el comando.
 - Las curvas de nivel no se suavizan (fase S3, como opción de estilo).
-- Una superficie muy grande (cientos de miles de puntos) ocupa mucho en el
-  archivo, porque guarda sus puntos y sus mallas, y se dibuja como
-  entidades normales. Un dibujo propio en GPU para superficies muy grandes
-  queda propuesto como fase aparte (S6): toca el motor de dibujo del núcleo.
+- Con `SHOW TIN`, una superficie muy grande sigue ocupando mucho en DXF
+  (140 MB con 250 000 puntos), porque el formato escribe un registro por
+  vértice y por cara.
+- En la vista 3D sombreada, la superficie se ve solo si dibuja su malla.
 - Los volúmenes no se recalculan solos al cambiar sus superficies: hay que
   usar `GEOSURFACE REBUILD` sobre el volumen, como «Reconstruir» en Civil 3D.
 - Volúmenes en unidades del dibujo al cubo (m³ con un SRC en metros).
