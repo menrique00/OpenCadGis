@@ -141,10 +141,47 @@ en `crates/ocs_geo/tests/fixtures/`):
 |---|---|
 | ArcGIS MapServer (teselado) | ✅ |
 | XYZ (`{z}/{x}/{y}`, rejilla Web Mercator estándar) | ✅ |
-| WMS, WMTS, ArcGIS ImageServer, ArcGIS VectorTileServer | declarados en `ProviderKind`; `Provider::new` responde `Unsupported` |
+| WMTS 1.0.0 (KVP y RESTful) | ✅ |
+| WMS 1.1.1 y 1.3.0 (pedido tesela a tesela) | ✅ |
+| ArcGIS ImageServer, ArcGIS VectorTileServer | declarados en `ProviderKind`; `Provider::new` responde `Unsupported` |
 
 Un MapServer sin caché de teselas (solo exportación dinámica) se rechaza con
 `NotTiled`.
+
+### Servicios OGC (WMS y WMTS)
+
+La URL configurada es la dirección del servicio. Lo que se muestra se elige
+con los parámetros habituales **en la propia URL**, así que no hace falta
+ningún campo nuevo ni cambia el formato de `geo_map_providers.json`:
+
+| Parámetro | WMTS | WMS | Si falta |
+|---|---|---|---|
+| Capa | `LAYER=` | `LAYERS=` (varias, separadas por comas) | La primera capa (WMS: la primera con nombre) |
+| Estilo | `STYLE=` | `STYLES=` | El estilo por defecto (WMS: vacío) |
+| Formato | `FORMAT=` | `FORMAT=` | PNG; si no lo ofrece, JPEG |
+| Rejilla / CRS | `TILEMATRIXSET=` | `CRS=` o `SRS=` | WMTS: el conjunto en EPSG:3857, si no uno de un CRS del catálogo. WMS: EPSG:3857, si no EPSG:4326 |
+
+Cualquier otro parámetro (`map=` de MapServer, una clave `apikey=`…) se envía
+tal cual en cada petición.
+
+- **WMTS** (`ocs_geo::providers::wmts`): se lee `GetCapabilities` (o el
+  documento estático `…/WMTSCapabilities.xml` si la URL apunta a él). La
+  rejilla sale del `TileMatrixSet`: CRS, esquina superior izquierda,
+  tamaño de tesela y resolución de cada matriz
+  (`ScaleDenominator × 0,28 mm`, en grados con 111 319,49 m/° para CRS
+  geográficos). Las esquinas en EPSG:4326 vienen en orden latitud, longitud
+  y se leen así. Si el servicio da una plantilla `ResourceURL` (RESTful) se
+  usa; si no, `GetTile` KVP en la dirección que declara el servicio.
+- **WMS** (`ocs_geo::providers::wms`): un WMS dibuja cualquier rectángulo,
+  así que se le superpone una rejilla: la estándar Web Mercator con
+  EPSG:3857, o una geográfica en EPSG:4326 (nivel 0 = dos teselas de 256
+  px). Cada tesela es un `GetMap` de 256 × 256 con su `BBOX`. En 1.3.0 con
+  EPSG:4326 el `BBOX` va en orden latitud, longitud; en 1.1.1 y con `CRS:84`,
+  longitud primero. La extensión se limita a la de la capa. El CRS y la
+  atribución se heredan de las capas padre.
+- Los informes de excepción XML (`ServiceExceptionReport`,
+  `ExceptionReport`) se muestran como error del servicio, tanto al leer la
+  descripción como en una tesela que llega con HTTP 200.
 
 ## 5. Interfaz de usuario
 
@@ -174,7 +211,7 @@ Avisa si el dibujo aún no tiene CRS (`GEOCRS`).
 - **Tesela de prueba**: longitud, latitud y nivel → descarga la tesela con
   vista previa, formato y tamaño. Si el dibujo tiene GEODATA, se propone su
   punto de referencia.
-- **Servicio personalizado**: nombre, tipo (ArcGIS MapServer / XYZ) y URL; se
+- **Servicio personalizado**: nombre, tipo (ArcGIS MapServer / XYZ / WMS / WMTS) y URL; se
   valida y se guarda en `<config>/OpenCADStudio/geo_map_providers.json`.
   Los integrados no se pueden borrar.
 
@@ -211,6 +248,9 @@ se guarda en él (registro `OCS_GEOSPATIAL`, ver [project.md](project.md)).
 | Lectura de los 4 metadatos reales, wkid 102100 → 3857, 24 niveles, atribución, `exportTilesAllowed` | `ocs_geo::providers` | ✅ |
 | URL de servicio (normalización), URL de tesela, documentos de error (499, 404), servicios sin caché, CRS desconocido | `ocs_geo::providers::arcgis` | ✅ |
 | Plantillas XYZ, clave en `{key}` o como `key=`, CARTO Voyager integrado y por defecto | `ocs_geo::providers::xyz` | ✅ |
+| WMTS: conjunto Web Mercator preferido, matrices ordenadas, esquinas lat/lon en EPSG:4326, plantilla RESTful y GetTile KVP, capa y estilo por URL, matrices con otra esquina descartadas | `ocs_geo::providers::wmts` | ✅ |
+| WMS 1.1.1 (con DTD) y 1.3.0: capas anidadas, CRS heredado, EPSG:3857 preferido, orden de ejes del `BBOX`, extensión de la capa, varias capas | `ocs_geo::providers::wms` | ✅ |
+| URL OGC, nombres de CRS (`urn:ogc…`, `CRS:84`, 900913…), informes de excepción | `ocs_geo::providers::ows` | ✅ |
 | Validación de teselas por firma (JPEG/PNG/WebP, error JSON con HTTP 200) | `ocs_geo::providers` | ✅ |
 | **Conexión y descarga reales** de los 4 servicios (tesela 16/29218/15266 de Boca del Río) | `crates/ocs_geo/tests/live_esri.rs` (`--ignored`) | ✅ |
 | Comando GEOMAP, diálogo, llegada de metadatos y teselas, errores, proveedores personalizados | `app::geo_map` | ✅ |
@@ -239,7 +279,15 @@ Añadir un servicio **no toca el núcleo CAD ni el motor de mapas**:
 
 ## 9. Limitaciones
 
-- WMS, WMTS, ImageServer y VectorTileServer: declarados, sin implementar.
+- ImageServer y VectorTileServer: declarados, sin implementar.
+- WMS: solo en EPSG:3857 o EPSG:4326 (la rejilla superpuesta); una capa que
+  solo ofrece otro CRS se rechaza con un mensaje claro.
+- WMTS: las matrices con otra esquina u otro tamaño de tesela que la más
+  gruesa se descartan (una rejilla tiene un solo origen); no se leen
+  `TileMatrixSetLimits`, así que puede pedirse alguna tesela vacía en los
+  bordes. Las dimensiones (p. ej. `Time`) usan su valor por defecto.
+- WMS y WMTS se han probado con documentos de ejemplo, no contra servidores
+  reales desde este equipo.
 - Tokens de ArcGIS: sin implementar.
 - Web: la descarga usa `fetch`; ESRI y CARTO permiten CORS, pero los
   servicios personalizados podrían no hacerlo. La compilación wasm32 no se ha

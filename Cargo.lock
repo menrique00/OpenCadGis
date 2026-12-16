@@ -4977,6 +4977,7 @@ name = "ocs_geo"
 version = "0.1.0"
 dependencies = [
  "proj4rs",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "spade",
