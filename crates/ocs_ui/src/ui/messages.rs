@@ -309,6 +309,13 @@ pub enum ModalKind {
     Rename,
     DesignCenter,
     Purge,
+    /// Coordinate System Manager (GEOCRS).
+    GeoCrs,
+    /// Map Providers (GEOMAP).
+    GeoMap,
+    /// GEOSPATIAL panel: layers, tile cache, geolocation.
+    GeoPanel,
+    GeoSurface,
     DrawingProperties,
     GeographicLocation,
     SelectSimilarSettings,

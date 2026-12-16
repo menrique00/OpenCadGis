@@ -1873,6 +1873,51 @@ impl Pipeline {
             cache: None,
         });
 
+        // Background map tiles: same shader and layout as raster images, but
+        // painted under everything (no depth test, no depth write).
+        let map_pipeline = crate::scene::pipeline::shared_render_pipeline(device, &wgpu::RenderPipelineDescriptor {
+            label: Some("map_tile.pipeline"),
+            layout: Some(&image_layout),
+            vertex: wgpu::VertexState {
+                module: &image_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[
+                    image_gpu::ImageVertex::layout(),
+                    image_gpu::ImageInstance::layout(),
+                ],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth24PlusStencil8,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: content_stencil.clone(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: msaa_samples(),
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &image_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
         // ── Point cloud sprites ────────────────────────────────────────────
         let point_cloud_bgl1 = point_cloud_gpu::params_layout(device);
         let point_cloud_layout = crate::scene::pipeline::shared_pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
@@ -2373,6 +2418,8 @@ impl Pipeline {
             gpu_wipeouts: vec![],
             wipeout_skip_flags: vec![],
             gpu_images: vec![],
+            gpu_map_tiles: vec![],
+            map_pipeline,
             gpu_point_clouds,
             gpu_mesh_batch: Default::default(),
             gpu_mesh_dynamic: vec![],
@@ -2394,6 +2441,7 @@ impl Pipeline {
             cached_selection_hatch_source: None,
             cached_wipeout_source: None,
             cached_image_source: None,
+            cached_map_source: None,
             cached_point_cloud_source: None,
             cached_text_source: None,
             cached_annotation_highlight_source: None,

@@ -4045,3 +4045,86 @@ mod behind_eye_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod mesh_bvh_tests {
+    use super::*;
+    use crate::scene::model::mesh_model::MeshModel;
+
+    /// A bumpy grid of `n × n` cells (two triangles each) at UTM magnitude,
+    /// stored as double-single like the renderer's meshes.
+    fn terrain(n: usize) -> MeshModel {
+        let (e0, n0) = (800_000.0_f64, 2_117_000.0_f64);
+        let mut verts = Vec::new();
+        let mut low = Vec::new();
+        for i in 0..=n {
+            for j in 0..=n {
+                let p = [e0 + i as f64 * 2.0, n0 + j as f64 * 2.0, 10.0 + (i as f64 / 7.0).sin() * 3.0 + (j as f64 / 5.0).cos()];
+                let hi = p.map(|v| v as f32);
+                verts.push(hi);
+                low.push([0, 1, 2].map(|k| (p[k] - hi[k] as f64) as f32));
+            }
+        }
+        let at = |i: usize, j: usize| (i * (n + 1) + j) as u32;
+        let mut indices = Vec::new();
+        for i in 0..n {
+            for j in 0..n {
+                indices.extend([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+        }
+        MeshModel {
+            name: "tin".into(),
+            verts,
+            verts_low: low,
+            normals: Vec::new(),
+            indices,
+            triangle_material_handles: Vec::new(),
+            triangle_colors: Vec::new(),
+            color: [1.0; 4],
+            selected: false,
+        }
+    }
+
+    #[test]
+    fn the_triangle_bvh_gives_exactly_the_scan_result_at_utm_magnitude() {
+        let mesh = terrain(80); // 12 800 triangles
+        let vert = |i: usize| mesh_vert(mesh.verts[i], &mesh.verts_low, i);
+        let bvh = crate::scene::model::mesh_model::build_mesh_triangle_bvh(&mesh);
+        let mut seed = 7u64;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (mut hits, mut misses) = (0, 0);
+        for k in 0..2000 {
+            // Plan rays from above, oblique rays, and some outside the mesh.
+            let x = 800_000.0 - 20.0 + rnd() * 200.0;
+            let y = 2_117_000.0 - 20.0 + rnd() * 200.0;
+            let origin = glam::DVec3::new(x, y, 100.0);
+            let direction = if k % 2 == 0 {
+                glam::DVec3::new(0.0, 0.0, -1.0)
+            } else {
+                glam::DVec3::new(rnd() - 0.5, rnd() - 0.5, -1.0).normalize()
+            };
+            let hit = |t: usize| {
+                let tri = &mesh.indices[3 * t..3 * t + 3];
+                ray_triangle(origin, direction, vert(tri[0] as usize), vert(tri[1] as usize), vert(tri[2] as usize))
+            };
+            let scan = (0..mesh.indices.len() / 3).filter_map(hit).min_by(f64::total_cmp);
+            let ray = parry3d_f64::query::Ray::new(
+                parry3d_f64::math::Vector::new(origin.x, origin.y, origin.z),
+                parry3d_f64::math::Vector::new(direction.x, direction.y, direction.z),
+            );
+            let fast = bvh
+                .cast_ray(&ray, f64::INFINITY, |t, best| hit(t as usize).filter(|d| *d < best))
+                .map(|(_, d)| d);
+            assert_eq!(scan.map(f64::to_bits), fast.map(f64::to_bits), "ray {k}");
+            if scan.is_some() {
+                hits += 1;
+            } else {
+                misses += 1;
+            }
+        }
+        assert!(hits > 1000 && misses > 50, "{hits} hits, {misses} misses");
+    }
+}

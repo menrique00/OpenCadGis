@@ -3985,6 +3985,33 @@ bg={bg_ms:.1}ms n={view_count}"
         if let Some(e) = docked_toolbar(crate::ui::ribbon::ToolbarEdge::Left) {
             parts.push(e);
         }
+        // Map attribution (required by the providers' terms) over the view's
+        // bottom-right corner while a background map is drawn.
+        let viewport_stack: Element<'_, Message> = match self.map_attribution() {
+            Some(attribution) => iced::widget::stack![
+                viewport_stack,
+                iced::widget::container(
+                    iced::widget::container(
+                        iced::widget::text(format!("© {attribution}"))
+                            .size(10)
+                            .color(iced::Color::from_rgb(0.15, 0.15, 0.15)),
+                    )
+                    .padding([2, 6])
+                    .width(iced::Length::Shrink)
+                    .style(|_| iced::widget::container::Style {
+                        background: Some(iced::Color::from_rgba(1.0, 1.0, 1.0, 0.72).into()),
+                        ..Default::default()
+                    }),
+                )
+                .width(Fill)
+                .height(Fill)
+                .align_x(iced::alignment::Horizontal::Right)
+                .align_y(iced::alignment::Vertical::Bottom)
+                .padding(4),
+            ]
+            .into(),
+            None => viewport_stack.into(),
+        };
         let viewport: Element<'_, Message> =
             crate::ui::wrap_bar::PosReport::new(VIEWPORT_CAPTURE_BOUNDS_ID, viewport_stack).into();
         // The drawing tabs sit over the drawing, between the docks, unless
@@ -4336,10 +4363,7 @@ bg={bg_ms:.1}ms n={view_count}"
                             constraint_status: tab
                                 .active_block_edit_session()
                                 .map(|_| tab.scene.block_edit.block_constraint_status_mode),
-                            geo_system: tab
-                                .scene
-                                .geo_data()
-                                .map(crate::entities::object_data::geo_system_label),
+                            geo_system: self.geo_status_with_cursor(i, tab.last_cursor_world),
                             plugin_busy: self.plugin_busy(),
                             jobs_busy: crate::app::background_jobs::global()
                                 .view_at(iced::time::Instant::now())
@@ -4926,6 +4950,13 @@ impl OpenCADStudio {
         };
         // Expire the QuickCalc status message ("Copied 870").
         // Open or close a ribbon popup or slide-out after its delay.
+        // Map engine heartbeat: plan / request / publish background map
+        // tiles, only while the active drawing shows a map.
+        let geo_map_tick = if self.geo_map_wants_tick() {
+            every(std::time::Duration::from_millis(100)).map(|_| Message::GeoMapTick)
+        } else {
+            Subscription::none()
+        };
         let ribbon_minimize = if self.ribbon.wants_tick() {
             every(std::time::Duration::from_millis(50)).map(|_| Message::Ribbon(RibbonMsg::Tick))
         } else {
@@ -5147,6 +5178,7 @@ impl OpenCADStudio {
             plugin_spinner,
             ole_edits,
             xref_notify,
+            geo_map_tick,
             web_fonts,
             autosave,
             plugin_drain,

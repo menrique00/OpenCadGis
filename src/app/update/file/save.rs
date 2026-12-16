@@ -1749,6 +1749,8 @@ impl OpenCADStudio {
                     }
                 }
                 tasks.push(self.push_recent(outcome.path.clone()));
+                // Formats without the geospatial record get its auxiliary file.
+                self.save_geo_sidecar(i, &outcome.path);
                 self.refresh_native_edit_guard_after_save(
                     i,
                     &outcome.path,

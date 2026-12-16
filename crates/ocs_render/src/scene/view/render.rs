@@ -211,6 +211,8 @@ pub struct ViewportData {
     /// Wipeout fills — rendered in a separate pass AFTER wires.
     pub(in crate::scene) wipeout_hatches: Arc<Vec<HatchModel>>,
     pub(in crate::scene) images: Arc<Vec<ImageModel>>,
+    /// Background map tiles (Model tiles only; empty elsewhere).
+    pub(in crate::scene) map_tiles: Arc<Vec<ImageModel>>,
     /// Point cloud sprites; empty on the paper sheet and in 2D wireframe.
     pub(in crate::scene) point_clouds: Arc<crate::scene::model::point_cloud::PointCloudSet>,
     /// Point cloud lighting and density for this view: `[mode, source,
@@ -1255,6 +1257,14 @@ impl Primitive {
             {
                 inner.upload_images(device, queue, &vp.images[..]);
                 inner.cached_image_source = Some(Arc::clone(&vp.images));
+            }
+            if inner
+                .cached_map_source
+                .as_ref()
+                .is_none_or(|source| !Arc::ptr_eq(source, &vp.map_tiles))
+            {
+                inner.upload_map_tiles(device, queue, &vp.map_tiles[..]);
+                inner.cached_map_source = Some(Arc::clone(&vp.map_tiles));
             }
             if inner
                 .cached_point_cloud_source
@@ -2590,6 +2600,8 @@ fn render_signature(
     // one shot. Identical camera state recomputes to identical bits, so a still
     // view never spuriously misses the cache.
     bytemuck::bytes_of(&vp.uniforms).hash(&mut h);
+    // A map tile landing changes the picture without touching the drawing.
+    (std::sync::Arc::as_ptr(&vp.map_tiles) as usize).hash(&mut h);
     vp.background_image
         .as_ref()
         .map(|image| std::sync::Arc::as_ptr(&image.pixels) as usize)
@@ -6288,6 +6300,33 @@ impl Scene {
         } else {
             tile.camera.clone()
         };
+        // Tell the map engine what the active Model view shows: the screen
+        // corners on the z = 0 plane (f64, eye-relative, UTM-safe).
+        if is_active && self.session.current_layout == "Model" && canvas.0 >= 1.0 && canvas.1 >= 1.0 {
+            let rect = Rectangle {
+                x: 0.0,
+                y: 0.0,
+                width: canvas.0,
+                height: canvas.1,
+            };
+            let corners = [(0.0, 0.0), (canvas.0, 0.0), (0.0, canvas.1), (canvas.0, canvas.1)].map(|(x, y)| {
+                camera.pick_on_plane(iced::Point::new(x, y), rect, glam::Vec3::Z, glam::DVec3::ZERO)
+            });
+            let (mut xmin, mut ymin, mut xmax, mut ymax) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for c in corners {
+                xmin = xmin.min(c.x);
+                ymin = ymin.min(c.y);
+                xmax = xmax.max(c.x);
+                ymax = ymax.max(c.y);
+            }
+            let sample = crate::scene::MapViewSample {
+                extent: [xmin, ymin, xmax, ymax],
+                pixels: (canvas.0 as u32, canvas.1 as u32),
+            };
+            if self.models.map_view.get() != Some(sample) {
+                self.models.map_view.set(Some(sample));
+            }
+        }
         let inst = ViewportInstance {
             handle: Handle::NULL,
             tile_idx: Some(tile_idx),
@@ -7086,6 +7125,11 @@ impl Scene {
             hatches,
             wipeout_hatches,
             images,
+            map_tiles: if inst.tile_idx.is_some() && !inst.paper_sheet {
+                Arc::clone(&self.models.map_tiles)
+            } else {
+                Arc::default()
+            },
             point_cloud_clip: if point_clouds.clouds.is_empty() {
                 Vec::new()
             } else {

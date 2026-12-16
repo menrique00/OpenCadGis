@@ -472,7 +472,9 @@ impl<M> Widget<M, Theme, Renderer> for SemanticIcon<'_> {
 // ── Application logo ──────────────────────────────────────────────────────
 
 /// The logo's letters alone: its four letter shapes, without the
-/// background, the crosshair and the corner stripes.
+/// background, the crosshair (or globe) and the corner stripes. The letters
+/// are the paths filled with the letter colours (blue and white); any other
+/// path of the artwork is left out.
 fn logo_letters() -> &'static [u8] {
     static LETTERS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     LETTERS.get_or_init(|| {
@@ -480,7 +482,9 @@ fn logo_letters() -> &'static [u8] {
         let paths: String = source
             .split("<path")
             .skip(1)
-            .map(|rest| format!("<path{}/>", &rest[..rest.find("/>").unwrap_or(rest.len())]))
+            .map(|rest| &rest[..rest.find("/>").unwrap_or(rest.len())])
+            .filter(|attrs| attrs.contains("fill=\"#327DE8\"") || attrs.contains("fill=\"#F7F7F8\""))
+            .map(|attrs| format!("<path{attrs}/>"))
             .collect();
         format!(
             r#"<svg width="724" height="292" viewBox="110 192 724 292" fill="none" xmlns="http://www.w3.org/2000/svg">{paths}</svg>"#
@@ -1480,6 +1484,7 @@ mod tests {
         let letters = std::str::from_utf8(super::logo_letters()).unwrap();
         assert_eq!(letters.matches("<path").count(), 4);
         assert!(!letters.contains("<rect"));
+        assert!(!letters.contains("#5CCF7A"), "the globe's land is not a letter");
     }
 
     #[test]

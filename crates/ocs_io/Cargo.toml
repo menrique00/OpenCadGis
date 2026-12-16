@@ -31,6 +31,7 @@ glam = { version = "0.34", features = ["bytemuck"] }
 log = "0.4"
 document = { package = "opencaddocument", git = "https://github.com/HakanSeven12/opencaddocument.git", rev = "def3ebf3ee8da55578233f18ef2c4e818d7124f6", features = ["serde", "mline-pilot"] }
 ocs_geom = { path = "../ocs_geom" }
+ocs_geo = { path = "../ocs_geo" }
 solidcore = { git = "https://github.com/tangency-labs/solidcore.git", rev = "f607981467a73a0d2858946322e35db7d9c547e5" }
 solidcore-convert = { git = "https://github.com/tangency-labs/solidcore.git", rev = "f607981467a73a0d2858946322e35db7d9c547e5" }
 solidcore-step = { git = "https://github.com/tangency-labs/solidcore.git", rev = "f607981467a73a0d2858946322e35db7d9c547e5" }
@@ -68,6 +69,8 @@ objc2-foundation = { version = "0.2", features = ["NSArray", "NSURL", "NSThread"
 objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSFont", "NSResponder", "NSRunningApplication", "NSEvent", "block2"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Disk cache of map tiles (io::tile_cache); SQLite is compiled from source.
+rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
 tempfile = "3.27"
 getrandom = "0.4"
 ocs_plugin_api = { path = "../ocs_plugin_api", features = ["host"] }

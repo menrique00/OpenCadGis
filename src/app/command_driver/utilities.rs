@@ -1799,6 +1799,10 @@ impl OpenCADStudio {
             // SLICE and take X as an unknown option.
             || ((tokens[0].eq_ignore_ascii_case("SLICE") || tokens[0].eq_ignore_ascii_case("SL"))
                 && slice_line_form(&tokens[1..]))
+            // The geospatial commands parse their own arguments (paths in
+            // quotes, `?`, keywords); a bare GEOCRS / GEOMAP opens a dialog
+            // and a bare GEOGRID draws an automatic grid.
+            || super::super::geo_tools::takes_inline_arguments(tokens[0])
         {
             return self.dispatch_command(cmd);
         }

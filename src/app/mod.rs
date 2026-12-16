@@ -179,6 +179,29 @@ pub(crate) mod properties;
 #[doc(hidden)]
 pub use properties::aggregate_selection;
 mod purge_dialog;
+/// Coordinate System Manager (GEOCRS) and the drawing CRS per tab.
+mod geo_crs;
+/// The geospatial command families, in their order.
+mod geo_commands;
+/// Map providers (GEOMAP) and the background map per drawing.
+mod geo_map;
+/// Map engine: tiles of the active view, reprojected into the drawing CRS.
+mod geo_map_engine;
+/// GEOCACHE: map tile cache administration.
+mod geo_cache;
+/// The drawing's geospatial configuration (XRECORD OCS_GEOSPATIAL).
+mod geo_project;
+/// GEOREF / GEOINFO: georeferencing tools that move the drawing.
+mod geo_georef;
+mod geo_gis;
+/// GIS vector files on disk and the geospatial file pickers.
+mod geo_files;
+/// HTTP transport of the map providers.
+mod geo_map_tiles;
+mod geo_tools;
+mod geo_panel;
+mod geo_surface;
+mod geo_validation;
 #[cfg(test)]
 mod qselect_tests;
 mod quick_calc;
@@ -571,6 +594,8 @@ pub(super) struct OpenCADStudio {
     pub(crate) save_warnings: SaveWarnings,
     /// The working copies of the smaller modal dialogs (`DialogStates`).
     pub(crate) dialogs: Box<DialogStates>,
+    /// Geospatial state: CRS catalogue, drawing CRS per tab, GEOCRS dialog.
+    geo: Box<geo_crs::GeoState>,
     /// The attribute definition, insert attributes and Block Attribute Manager dialogs (`AttributeDialogs`).
     pub(crate) attribute_dialogs: Box<AttributeDialogs>,
     /// The Field dialog and its formula and number format editors (`FieldDialogs`).
@@ -2944,6 +2969,7 @@ impl OpenCADStudio {
                 conversion_losses: Vec::new(),
                 conversion_loss_allowed: false,
             },
+            geo: Default::default(),
             dialogs: Box::new(DialogStates {
                 drawing_units: None,
                 rename_dialog: None,

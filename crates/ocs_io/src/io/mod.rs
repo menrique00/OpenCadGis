@@ -22,6 +22,8 @@ pub mod fs_access;
 pub mod geopdf;
 pub mod georef;
 pub mod gltf;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod tile_cache;
 pub mod iges_import;
 pub mod iges_surfaces;
 pub mod line_read;

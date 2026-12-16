@@ -1033,6 +1033,8 @@ impl OpenCADStudio {
         // boundary announces `DocumentOpened` to native plugins exactly once
         // for this load (API v9).
         self.tabs[i].note_document_loaded(ifccad_session);
+        // A drawing format without the geospatial record: its auxiliary file.
+        self.load_geo_sidecar(i);
         // Create Cropped Surface waiting for this drawing.
         self.crop_into_opened(i);
         // The tab list just changed (and the active tab with it): remember

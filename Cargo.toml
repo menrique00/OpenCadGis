@@ -39,6 +39,7 @@ members = [
     "crates/ocs_constraints",
     "crates/ocs_expr",
     "crates/ocs_survey",
+    "crates/ocs_geo",
 ]
 
 # Clippy warns at an `unsafe` block that has no `// SAFETY:` comment, the
@@ -97,6 +98,9 @@ dwg-thumbnailer = { path = "crates/dwg-thumbnailer" }
 # Shared SAVE serialization dispatch + web-worker wire format: one
 # implementation for the inline (fallback/native) path and the worker path.
 ocs_save = { path = "crates/ocs_save" }
+# Geospatial engine: CRS catalogue, transformations, UTM zones (pure Rust,
+# no UI; see docs/geospatial/).
+ocs_geo = { path = "crates/ocs_geo" }
 flate2 = "1"
 # Raster decode set: png/jpeg/bmp/tiff plus webp/gif (both pure-Rust in
 # image 0.25, so the wasm target stays C-free). Every format named here must
@@ -257,6 +261,10 @@ iced_renderer = { git = "https://github.com/iced-rs/iced.git", rev = "23604ff22a
 # WKT to PROJ for GEODATA without an EPSG authority. Native-only: on wasm the
 # crate always exports its own `main`, which breaks linking the web app.
 proj4wkt = { version = "0.2", default-features = false }
+# Disk cache of map tiles (io::tile_cache). Desktop only; SQLite is
+# compiled from source (`bundled`) so no system library is needed. The web
+# build keeps tiles in memory.
+rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ocs_plugin_api = { path = "crates/ocs_plugin_api" }
@@ -366,6 +374,7 @@ ocs_web_worker = { opt-level = 0 }
 dwg-thumbnailer = { opt-level = 0 }
 dwg-thumbnailer-win = { opt-level = 0 }
 ocs_expr = { opt-level = 0 }
+ocs_geo = { opt-level = 0 }
 
 # Keep translation-resource and manifest parsing fast during macro expansion.
 i18n-embed = { opt-level = 2 }

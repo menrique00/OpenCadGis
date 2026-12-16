@@ -131,6 +131,18 @@ pub enum Message {
     Rename(crate::ui::window::rename::RenameMsg),
     DesignCenter(crate::ui::window::design_center::DesignCenterMsg),
     Purge(crate::ui::window::purge::PurgeMsg),
+    /// Coordinate System Manager (GEOCRS).
+    GeoCrs(crate::ui::window::geo_crs::GeoCrsMsg),
+    /// Map Providers (GEOMAP).
+    GeoMap(crate::ui::window::geo_map::GeoMapMsg),
+    GeoPanel(crate::ui::window::geo_panel::GeoPanelMsg),
+    GeoSurface(crate::ui::window::geo_surface::SurfaceMsg),
+    /// A GEOIMPORT / GEOIMAGE / GEOEXPORT file picker closed (None: cancelled).
+    GeoFilePicked(crate::ui::geo_types::GeoFileKind, Option<std::path::PathBuf>),
+    /// Map engine heartbeat (only while a background map is shown).
+    GeoMapTick,
+    /// A background map tile finished loading.
+    GeoMapTile(Box<crate::ui::geo_types::TileResult>),
     DwgProps(crate::ui::window::drawing_properties::DwgPropsMsg),
     GeographicLocation(crate::ui::window::geographic_location::GeographicLocationMsg),
     /// The Select Similar settings (SELECTSIMILARMODE).

@@ -64,6 +64,10 @@ impl OpenCADStudio {
             Some(K::LayerStateManager) => crate::tr!("modal", "layer-state-manager"),
             Some(K::LayerTranslator) => crate::t!("Layer Translator").into_owned(),
             Some(K::DrawingUnits) => crate::t!("Drawing Units").into_owned(),
+            Some(K::GeoCrs) => crate::tr!("geo-crs", "title"),
+            Some(K::GeoMap) => crate::tr!("geo-map", "title"),
+            Some(K::GeoPanel) => crate::tr!("geo-panel", "title"),
+            Some(K::GeoSurface) => crate::ui::window::geo_surface::tr("title"),
             Some(K::RibbonCustomize) => crate::tr!("ribbon-customize", "window-title"),
             Some(K::BlockDefinition) => crate::t!("Block Definition").into_owned(),
             Some(K::PdfAttach) => match self.pdf_dialogs.pdf_attach.as_ref().map(|s| s.kind) {
@@ -746,6 +750,30 @@ impl OpenCADStudio {
                 let state = self.dialogs.design_center.as_ref()?;
                 sized_flow(ex, 760, 480, |flow| {
                     crate::ui::window::design_center::view(state, flow)
+                })
+            }
+            super::super::ModalKind::GeoMap => {
+                let state = self.geo.map.dialog.as_ref()?;
+                sized_flow(ex, 900, 680, |flow| {
+                    crate::ui::window::geo_map::view(state, flow)
+                })
+            }
+            super::super::ModalKind::GeoSurface => {
+                let state = self.geo.surface_panel.as_ref()?;
+                sized_flow(ex, 820, 620, |flow| {
+                    crate::ui::window::geo_surface::view(state, flow)
+                })
+            }
+            super::super::ModalKind::GeoPanel => {
+                let state = self.geo.panel.as_ref()?;
+                sized_flow(ex, 820, 560, |flow| {
+                    crate::ui::window::geo_panel::view(state, flow)
+                })
+            }
+            super::super::ModalKind::GeoCrs => {
+                let state = self.geo.dialog.as_ref()?;
+                sized_flow(ex, 860, 660, |flow| {
+                    crate::ui::window::geo_crs::view(state, flow)
                 })
             }
             super::super::ModalKind::Purge => {

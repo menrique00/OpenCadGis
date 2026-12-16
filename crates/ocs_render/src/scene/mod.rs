@@ -3190,6 +3190,14 @@ type AnnotationSelectedEntry = (
     Arc<Vec<WireModel>>,
 );
 
+/// One drawn view as the map engine sees it (see `Scene::map_view`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MapViewSample {
+    /// `[xmin, ymin, xmax, ymax]` in drawing units on the z = 0 plane.
+    pub extent: [f64; 4],
+    pub pixels: (u32, u32),
+}
+
 pub struct Scene {
     /// Per-drawing memos the scene keeps between frames (`DrawingMemos`).
     pub memos: Box<DrawingMemos>,
@@ -3874,6 +3882,12 @@ pub struct EntityModels {
     pub solid_models: HashMap<Handle, ocs_solid::model::Brep>,
     /// GPU render data for raster images (RasterImage entities), keyed by handle.
     pub images: HashMap<Handle, ImageModel>,
+    /// Background map tiles (GEOMAP), already reprojected into the drawing
+    /// CRS and in draw order. Owned by `app::geo_map_engine`.
+    pub map_tiles: Arc<Vec<ImageModel>>,
+    /// What the active Model tile last drew, for the map engine to plan the
+    /// tiles of: drawing-space extent on the z = 0 plane and pixel size.
+    pub map_view: std::cell::Cell<Option<MapViewSample>>,
 }
 
 impl EntityModels {
@@ -3885,6 +3899,8 @@ impl EntityModels {
             block_meshes: HashMap::default(),
             solid_models: HashMap::default(),
             images: HashMap::default(),
+            map_tiles: Arc::default(),
+            map_view: Default::default(),
         }
     }
 }

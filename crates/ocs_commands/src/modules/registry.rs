@@ -24,6 +24,7 @@ pub fn all_modules() -> Vec<Box<dyn CadModule>> {
         Box::new(super::insert::InsertModule),
         Box::new(super::annotate::AnnotateModule),
         Box::new(super::view::ViewModule),
+        Box::new(super::geospatial::GeospatialModule),
         Box::new(super::manage::ManageModule),
         Box::new(super::layout::LayoutModule),
         Box::new(super::block_editor::BlockEditorModule),

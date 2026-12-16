@@ -510,6 +510,12 @@ pub struct Pipeline {
     /// viewport rect. Recomputed by `compute_wipeout_lod`.
     wipeout_skip_flags: Vec<bool>,
     gpu_images: Vec<ImageGpu>,
+    /// Background map tiles (GEOMAP), drawn right after the background;
+    /// textures are kept per tile key across uploads.
+    gpu_map_tiles: Vec<(String, ImageGpu)>,
+    /// The image pipeline without depth test or write, so the map never
+    /// hides or clips anything drawn after it.
+    map_pipeline: wgpu::RenderPipeline,
     gpu_point_clouds: point_cloud_gpu::PointCloudGpu,
     /// Batched mesh geometry — every solid's LOD0 concatenated into a few large
     /// buffers so the whole set draws in a handful of calls instead of one per
@@ -557,6 +563,7 @@ pub struct Pipeline {
     pub cached_selection_hatch_source: Option<std::sync::Arc<Vec<HatchModel>>>,
     pub cached_wipeout_source: Option<std::sync::Arc<Vec<HatchModel>>>,
     pub cached_image_source: Option<std::sync::Arc<Vec<ImageModel>>>,
+    pub cached_map_source: Option<std::sync::Arc<Vec<ImageModel>>>,
     pub cached_point_cloud_source:
         Option<std::sync::Arc<crate::scene::model::point_cloud::PointCloudSet>>,
     pub cached_text_source: Option<std::sync::Arc<Vec<text_gpu::TextVertex>>>,
@@ -3009,6 +3016,30 @@ analytic={:.1} regular={:.1} blocks={:.1}",
         self.gpu_images = ImageGpu::from_models(device, queue, images, &self.image_bgl1);
     }
 
+    /// Uploads the background map tiles in draw order (coarse first). A tile
+    /// already resident (same key, `ImageModel::file_path`) keeps its
+    /// texture; only new tiles are uploaded and dropped ones are freed.
+    pub fn upload_map_tiles(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tiles: &[ImageModel],
+    ) {
+        let mut resident: rustc_hash::FxHashMap<String, ImageGpu> =
+            std::mem::take(&mut self.gpu_map_tiles).into_iter().collect();
+        self.gpu_map_tiles = tiles
+            .iter()
+            .filter_map(|tile| {
+                let gpu = resident.remove(&tile.file_path).or_else(|| {
+                    ImageGpu::from_models(device, queue, std::slice::from_ref(tile), &self.image_bgl1)
+                        .into_iter()
+                        .next()
+                })?;
+                Some((tile.file_path.clone(), gpu))
+            })
+            .collect();
+    }
+
     pub fn upload_point_clouds(
         &mut self,
         device: &wgpu::Device,
@@ -3857,6 +3888,20 @@ analytic={:.1} regular={:.1} blocks={:.1}",
                     pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                     pass.set_stencil_reference(stencil_ref);
                     pass.draw(0..3, 0..1);
+                }
+                // Background map (GEOMAP): over the background, under every
+                // drawing object, so the order is background, map, images,
+                // entities, selection, cursor.
+                if !self.gpu_map_tiles.is_empty() {
+                    pass.set_pipeline(&self.map_pipeline);
+                    pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                    pass.set_stencil_reference(stencil_ref);
+                    for (_, tile) in &self.gpu_map_tiles {
+                        pass.set_bind_group(1, &tile.bind_group, &[]);
+                        pass.set_vertex_buffer(0, tile.vertex_buffer.slice(..));
+                        pass.set_vertex_buffer(1, tile.instance_buffer.slice(..));
+                        pass.draw(0..tile.vertex_count, 0..tile.instance_count);
+                    }
                 }
                 // The capability-selected façade dispatches storage or texture
                 // draws before wires so outlines remain on top in either backend.
@@ -4931,6 +4976,7 @@ analytic={:.1} regular={:.1} blocks={:.1}",
         self.cached_selection_hatch_source = None;
         self.cached_wipeout_source = None;
         self.cached_image_source = None;
+        self.cached_map_source = None;
         self.cached_point_cloud_source = None;
         self.cached_text_source = None;
         self.cached_selected_annotation_source = None;
@@ -5026,6 +5072,7 @@ analytic={:.1} regular={:.1} blocks={:.1}",
         self.gpu_wipeouts.clear();
         self.wipeout_skip_flags.clear();
         self.gpu_images.clear();
+        self.gpu_map_tiles.clear();
         self.gpu_point_clouds.clear();
         self.release_background_images(device);
         self.gpu_mesh_batch = Default::default();
