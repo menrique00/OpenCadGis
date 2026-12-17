@@ -60,10 +60,15 @@ impl CrsCatalog {
             })
             .cloned()
             .or_else(|| utm::def_from_autodesk_code(&id))
+            .or_else(|| {
+                super::regional::code_by_name(&id)
+                    .and_then(|c| self.by_epsg(c))
+            })
     }
 
     /// Looks a CRS up by EPSG code; WGS 84 UTM zones not listed in the JSON
-    /// are generated.
+    /// are generated, and any other code comes from the full regional EPSG
+    /// catalogue ([`super::regional`]).
     pub fn by_epsg(&self, code: u32) -> Option<CrsDef> {
         let id = format!("{EPSG_PREFIX}{code}");
         self.builtin
@@ -71,6 +76,7 @@ impl CrsCatalog {
             .find(|def| def.id == id)
             .cloned()
             .or_else(|| utm::UtmZone::from_epsg(code).map(|zone| zone.crs_def()))
+            .or_else(|| super::regional::get(code).and_then(|e| e.to_def()))
     }
 
     /// Every CRS for a picker list: built-in, all 120 UTM zones (not
@@ -236,6 +242,9 @@ mod tests {
         assert_eq!(cat.get("WGS84").map(|d| d.id), Some("EPSG:4326".into()));
         assert_eq!(cat.get("Web Mercator").map(|d| d.id), Some("EPSG:3857".into()));
         assert!(cat.get("EPSG:99999").is_none());
+        // Any EPSG code and name of the full catalogue.
+        assert_eq!(cat.get("25830").map(|d| d.name), Some("ETRS89 / UTM zone 30N".into()));
+        assert_eq!(cat.get("ETRS_1989_UTM_Zone_30N").map(|d| d.id), Some("EPSG:25830".into()));
         assert!(cat.get("nonsense").is_none());
     }
 
@@ -247,7 +256,8 @@ mod tests {
         assert!(def.proj.contains("+zone=33") && !def.proj.contains("+south"));
         let south = cat.by_epsg(32721).expect("UTM 21S");
         assert!(south.proj.contains("+zone=21") && south.proj.contains("+south"));
-        assert!(cat.by_epsg(32661).is_none(), "32661 is UPS North, not UTM");
+        let ups = cat.by_epsg(32661).expect("UPS North, from the regional catalogue");
+        assert!(!ups.name.contains("UTM"), "32661 is UPS North, not UTM: {}", ups.name);
         assert!(cat.by_epsg(32600).is_none());
         assert_eq!(cat.get("UTM84-33S").map(|d| d.id), Some("EPSG:32733".into()));
     }

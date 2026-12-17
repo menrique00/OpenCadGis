@@ -1,5 +1,7 @@
 //! Coordinate System Manager (GEOCRS): the drawing's and the display's
-//! coordinate reference system, a searchable CRS catalogue, projection
+//! coordinate reference system, a cascading CRS picker (region → country →
+//! system, as in gis-rust) over the full EPSG catalogue with a global search
+//! and systems suggested for the drawing's coordinates, projection
 //! parameters, custom PROJ definitions, UTM zone detection and a test
 //! transformation.
 //!
@@ -11,9 +13,32 @@ use crate::ui::style::form::{field_style, hdivider, section_label};
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Space};
 use iced::{Element, Fill, Length, Theme};
 
+pub use ocs_geo::crs::regional::KindFilter;
+
+/// The first column of the picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Group {
+    #[default]
+    None,
+    /// Systems that place the drawing's content inside their area of use.
+    Suggested,
+    /// The user's custom CRS.
+    Custom,
+    /// A region of the EPSG catalogue (index into `State::regions`).
+    Region(usize),
+}
+
 #[derive(Debug, Clone)]
 pub enum GeoCrsMsg {
+    /// Global search over the whole catalogue.
     Query(String),
+    Group(Group),
+    /// A country (or the worldwide pseudo-country `*`) of the region.
+    Country(String),
+    CountryFilter(String),
+    /// Narrows the systems column.
+    ListFilter(String),
+    Kind(KindFilter),
     Select(String),
     SetDrawing,
     ClearDrawing,
@@ -32,11 +57,21 @@ pub enum GeoCrsMsg {
     TransformDrawing,
 }
 
-/// One row of the search result list.
+/// One row of the systems list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResultRow {
     pub id: String,
     pub name: String,
+    /// Area of use, distance to the drawing… (one short line).
+    pub detail: String,
+}
+
+/// One row of the countries column.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CountryRow {
+    pub id: String,
+    pub name: String,
+    pub count: usize,
 }
 
 /// A short status line under a section: success or failure.
@@ -57,8 +92,23 @@ pub struct State {
     pub display_label: String,
     pub display_assigned: bool,
 
-    // ── Catalogue ──
+    // ── Catalogue: region → country → system ──
     pub query: String,
+    /// Region names, in catalogue order.
+    pub regions: Vec<String>,
+    pub group: Group,
+    /// Countries of the selected region, after `country_filter`.
+    pub countries: Vec<CountryRow>,
+    pub country: Option<String>,
+    pub country_filter: String,
+    pub list_filter: String,
+    pub kind: KindFilter,
+    /// Title of the systems column (country, "Suggested", search…).
+    pub list_title: String,
+    /// Systems suggested for the drawing's content (computed on opening).
+    pub suggestions: Vec<ResultRow>,
+    /// `5832 systems (EPSG v11.022)`.
+    pub catalog_info: String,
     pub results: Vec<ResultRow>,
     /// Matches not listed because of the list limit.
     pub hidden_results: usize,
@@ -122,7 +172,7 @@ fn field<'a>(
         .size(12)
 }
 
-pub fn view(state: &State, sizing: crate::ui::modal::ModalSizing) -> Element<'_, Message> {
+pub fn view<'a>(state: &'a State, sizing: crate::ui::modal::ModalSizing) -> Element<'a, Message> {
     let tr = |key: &str| -> String { label(key) };
     let small = |s: String| text(s).size(12);
 
@@ -154,41 +204,122 @@ pub fn view(state: &State, sizing: crate::ui::modal::ModalSizing) -> Element<'_,
     ]
     .spacing(4);
 
-    // ── Search + results ───────────────────────────────────────────────
+    // ── Region → country → system ──────────────────────────────────────
+    let item = |label: String, selected: bool, m: GeoCrsMsg| -> Element<'_, Message> {
+        button(text(label).size(11))
+            .on_press(msg(m))
+            .style(list_item_style(selected))
+            .padding([3, 6])
+            .width(Fill)
+            .into()
+    };
+    let column_box = |content: iced::widget::Column<'a, Message>| {
+        container(scrollable(content).height(Fill))
+            .style(container::bordered_box)
+            .padding(2)
+            .height(Fill)
+    };
+
+    let mut regions = column![].spacing(2);
+    if !state.suggestions.is_empty() {
+        regions = regions.push(item(
+            crate::tr!("geo-crs", "suggested", count = state.suggestions.len()),
+            state.group == Group::Suggested,
+            GeoCrsMsg::Group(Group::Suggested),
+        ));
+    }
+    for (k, name) in state.regions.iter().enumerate() {
+        regions = regions.push(item(
+            name.clone(),
+            state.group == Group::Region(k),
+            GeoCrsMsg::Group(Group::Region(k)),
+        ));
+    }
+    regions = regions.push(item(
+        tr("custom-group"),
+        state.group == Group::Custom,
+        GeoCrsMsg::Group(Group::Custom),
+    ));
+    let regions = column![section_label(tr("region").into()), column_box(regions)]
+        .spacing(4)
+        .width(Length::Fixed(150.0));
+
+    let mut countries = column![].spacing(2);
+    for c in &state.countries {
+        countries = countries.push(item(
+            format!("{}  ({})", c.name, c.count),
+            state.country.as_deref() == Some(c.id.as_str()),
+            GeoCrsMsg::Country(c.id.clone()),
+        ));
+    }
+    if state.countries.is_empty() {
+        countries = countries.push(text(tr("pick-region")).size(11));
+    }
+    let countries = column![
+        section_label(tr("country").into()),
+        field(&tr("filter"), &state.country_filter, GeoCrsMsg::CountryFilter),
+        column_box(countries),
+    ]
+    .spacing(4)
+    .width(Length::Fixed(190.0));
+
     let mut rows = column![].spacing(2);
     for r in &state.results {
         let selected = state.selected.as_deref() == Some(r.id.as_str());
+        let mut label = column![row![
+            text(r.id.clone()).size(11).width(Length::Fixed(90.0)),
+            text(r.name.clone()).size(11),
+        ]
+        .spacing(6)]
+        .spacing(1);
+        if !r.detail.is_empty() {
+            label = label.push(row![
+                Space::new().width(Length::Fixed(96.0)),
+                text(r.detail.clone()).size(10),
+            ]);
+        }
         rows = rows.push(
-            button(
-                row![
-                    text(r.id.clone()).size(11).width(Length::Fixed(110.0)),
-                    text(r.name.clone()).size(11),
-                ]
-                .spacing(6),
-            )
-            .on_press(msg(GeoCrsMsg::Select(r.id.clone())))
-            .style(list_item_style(selected))
-            .padding([3, 6])
-            .width(Fill),
+            button(label)
+                .on_press(msg(GeoCrsMsg::Select(r.id.clone())))
+                .style(list_item_style(selected))
+                .padding([3, 6])
+                .width(Fill),
         );
     }
     if state.results.is_empty() {
-        rows = rows.push(text(tr("no-results")).size(11));
+        let hint = if state.query.trim().is_empty() && state.list_filter.trim().is_empty() {
+            tr("pick-country")
+        } else {
+            tr("no-results")
+        };
+        rows = rows.push(text(hint).size(11));
     }
     if state.hidden_results > 0 {
         rows = rows.push(
             text(crate::tr!("geo-crs", "more-results", count = state.hidden_results)).size(11),
         );
     }
-    let search = column![
-        field(&tr("search-placeholder"), &state.query, GeoCrsMsg::Query),
-        container(scrollable(rows).height(Fill))
-            .style(container::bordered_box)
-            .padding(2)
-            .height(Fill),
+    let kind_button = |key: &str, k: KindFilter| {
+        button(text(tr(key)).size(11))
+            .on_press(msg(GeoCrsMsg::Kind(k)))
+            .style(list_item_style(state.kind == k))
+            .padding([2, 6])
+    };
+    let systems = column![
+        row![
+            section_label(state.list_title.clone().into()),
+            Space::new().width(Fill),
+            kind_button("kind-all", KindFilter::All),
+            kind_button("kind-projected", KindFilter::Projected),
+            kind_button("kind-geographic", KindFilter::Geographic),
+        ]
+        .spacing(4)
+        .align_y(iced::Center),
+        field(&tr("list-filter"), &state.list_filter, GeoCrsMsg::ListFilter),
+        column_box(rows),
     ]
-    .spacing(6)
-    .width(Length::FillPortion(1));
+    .spacing(4)
+    .width(Length::FillPortion(3));
 
     // ── Selected CRS details + assignment buttons ──────────────────────
     let mut details = column![].spacing(3);
@@ -229,9 +360,19 @@ pub fn view(state: &State, sizing: crate::ui::modal::ModalSizing) -> Element<'_,
         note_view(&state.transform_note),
     ]
     .spacing(6)
-    .width(Length::FillPortion(1));
+    .width(Length::FillPortion(2));
 
-    let catalogue = row![search, info].spacing(12).height(Fill);
+    let search = column![
+        field(&tr("search-placeholder"), &state.query, GeoCrsMsg::Query),
+        text(state.catalog_info.clone()).size(10),
+    ]
+    .spacing(2);
+    let catalogue = column![
+        search,
+        row![regions, countries, systems, info].spacing(8).height(Fill),
+    ]
+    .spacing(6)
+    .height(Fill);
 
     // ── Tools: UTM detection, custom CRS, test transformation ──────────
     let utm = column![
@@ -321,6 +462,16 @@ pub fn label(key: &str) -> String {
         "custom-crs" => crate::tr!("geo-crs", "custom-crs"),
         "custom-name" => crate::tr!("geo-crs", "custom-name"),
         "add-custom" => crate::tr!("geo-crs", "add-custom"),
+        "region" => crate::tr!("geo-crs", "region"),
+        "country" => crate::tr!("geo-crs", "country"),
+        "custom-group" => crate::tr!("geo-crs", "custom-group"),
+        "filter" => crate::tr!("geo-crs", "filter"),
+        "list-filter" => crate::tr!("geo-crs", "list-filter"),
+        "pick-region" => crate::tr!("geo-crs", "pick-region"),
+        "pick-country" => crate::tr!("geo-crs", "pick-country"),
+        "kind-all" => crate::tr!("geo-crs", "kind-all"),
+        "kind-projected" => crate::tr!("geo-crs", "kind-projected"),
+        "kind-geographic" => crate::tr!("geo-crs", "kind-geographic"),
         _ => key.to_string(),
     }
 }

@@ -5,11 +5,14 @@
 //!   UTM zones, search, and user-defined (custom) CRS.
 //! * [`Transformer`] — coordinate transformation between two CRS.
 //! * [`utm`] — automatic UTM zone detection from longitude/latitude.
+//! * [`regional`] — the full EPSG catalogue by region and country, and CRS
+//!   suggestions for coordinates of unknown CRS.
 //!
 //! Axis order and units follow the crate-wide convention documented in the
 //! crate root: geographic = (lon, lat) in degrees, projected = (X, Y).
 
 mod catalog;
+pub mod regional;
 mod transform;
 pub mod utm;
 

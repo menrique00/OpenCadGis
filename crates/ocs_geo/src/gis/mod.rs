@@ -216,6 +216,27 @@ impl Dataset {
         Ok(())
     }
 
+    /// Up to `limit` (x, y) coordinates spread over the dataset, for
+    /// guessing its CRS.
+    pub fn sample_xy(&self, limit: usize) -> Vec<(f64, f64)> {
+        let all: Vec<(f64, f64)> = self
+            .features
+            .iter()
+            .filter_map(|f| f.geometry.as_ref())
+            .flat_map(|g| g.coords())
+            .map(|c| (c[0], c[1]))
+            .collect();
+        crate::crs::regional::sample(&all, limit)
+    }
+
+    /// Systems of the EPSG catalogue that could be this dataset's CRS when
+    /// the file does not say (see [`crate::crs::regional::suggest`]).
+    /// `reference` is a (lon, lat) where the data is expected, such as the
+    /// drawing's location.
+    pub fn guess_crs(&self, reference: Option<(f64, f64)>, limit: usize) -> Vec<crate::crs::regional::Suggestion> {
+        crate::crs::regional::suggest(&self.sample_xy(200), reference, limit)
+    }
+
     /// Index of a field by case-insensitive name.
     pub fn field_index(&self, name: &str) -> Option<usize> {
         self.fields.iter().position(|f| f.name.eq_ignore_ascii_case(name))

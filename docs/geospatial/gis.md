@@ -19,10 +19,10 @@ funciona sin dependencias nuevas y sin GDAL (ver §6).
 
 | Formato | Lectura | CRS de origen |
 |---|---|---|
-| **GeoJSON** (`.geojson`, `.json`) | FeatureCollection, Feature o geometría suelta; Point/Multi*, LineString, Polygon con huecos, GeometryCollection; Z | WGS 84 (RFC 7946); también el miembro `crs` anterior al RFC (`EPSG:…`, `urn:ogc:def:crs:EPSG::…`, `CRS84`) |
+| **GeoJSON** (`.geojson`, `.json`) | FeatureCollection, Feature o geometría suelta; Point/Multi*, LineString, Polygon con huecos, GeometryCollection; Z | WGS 84 (RFC 7946); también el miembro `crs` anterior al RFC (`EPSG:…`, `urn:ogc:def:crs:EPSG::…`, `CRS84`). Sin miembro `crs` y con coordenadas fuera del rango de grados: desconocido (se adivina) |
 | **Shapefile** (`.shp` + `.dbf` + `.prj` + `.cpg`) | Point, MultiPoint, PolyLine, Polygon y sus variantes Z/M (M se descarta); anillos agrupados por orientación (exterior horario, huecos dentro de su exterior); dBase III: C, N, F, L, D | `.prj` (WKT ESRI) |
 | **GeoPackage** (`.gpkg`) | Todas las tablas de entidades (`gpkg_contents`), geometría WKB/EWKB/ISO Z-M | `gpkg_spatial_ref_sys` (código EPSG o definición WKT) |
-| **CSV / TXT** con X/Y | Separador `,` `;` tabulador o `|`; comillas RFC 4180; coma decimal con `;` / tabulador; columnas por nombre (`x/y`, `lon/lat`, `este/norte`, `easting/northing`, `cota/z`…) o indicadas | Columnas lon/lat o valores en grados → WGS 84; si no, el del dibujo |
+| **CSV / TXT** con X/Y | Separador `,` `;` tabulador o `|`; comillas RFC 4180; coma decimal con `;` / tabulador; columnas por nombre (`x/y`, `lon/lat`, `este/norte`, `easting/northing`, `cota/z`…) o indicadas | Columnas lon/lat o valores en grados → WGS 84; si no, desconocido (se adivina) |
 
 Texto del `.dbf`: UTF-8 si es válido o si lo declara el `.cpg`; si no,
 Latin-1 / Windows-1252, que son las codificaciones habituales.
@@ -33,7 +33,9 @@ En este orden:
 
 1. `AUTHORITY["EPSG", n]` o `ID["EPSG", n]`.
 2. Nombres conocidos: `WGS_1984_UTM_Zone_14N`, `WGS 84 / UTM zone 14N`,
-   `ETRS89 / UTM zone 30N`, `GCS_WGS_1984`, `…Web_Mercator…`.
+   `ETRS89 / UTM zone 30N`, `GCS_WGS_1984`, `…Web_Mercator…`; después,
+   el nombre de cualquier sistema del registro EPSG completo en grafía EPSG
+   o ESRI (`NAD_1983_UTM_Zone_14N`, `ETRS_1989_UTM_Zone_31N`…).
 3. Definición PROJ construida con los parámetros: Transverse Mercator,
    Lambert Conformal Conic 1SP/2SP y Mercator; elipsoide del WKT y unidad
    lineal (p. ej. pies US → `+to_meter`). Se registra como CRS
@@ -86,8 +88,9 @@ para nulo). Límite DXF: 255 bytes por texto (se recorta).
 | Dibujo | Datos | Resultado |
 |---|---|---|
 | Con CRS | Con CRS distinto | **Reproyección exacta** de cada vértice al CRS del dibujo |
-| Con CRS | Sin CRS | Se toman en el CRS del dibujo (se avisa; `CRS <id>` lo indica) |
-| Sin CRS | Proyectados | El dibujo **adopta** el CRS de los datos (se avisa) |
+| Con CRS | Sin CRS, dentro del área de uso del CRS del dibujo | Se toman en el CRS del dibujo (se avisa; `CRS <id>` lo indica) |
+| Con o sin CRS | Sin CRS, fuera de esa área | Se **adivina** el CRS por las coordenadas (ver `crs_manager.md` §3.1, con la ubicación del dibujo u otro dibujo abierto como referencia); se informa del elegido y de otras posibilidades, y `CRS <id>` fuerza otro |
+| Sin CRS | Proyectados (declarados o adivinados) | El dibujo **adopta** el CRS de los datos (se avisa) |
 | Sin CRS | Geográficos | El dibujo adopta la **zona UTM** del centro de los datos |
 
 Las entidades existentes **no se tocan**. Cada importación es un paso de

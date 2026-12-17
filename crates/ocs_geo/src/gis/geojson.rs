@@ -132,6 +132,17 @@ pub fn read(text: &str, name: &str) -> Result<Dataset, GisError> {
             .collect();
         ds.features.push(Feature { geometry, attributes });
     }
+    // RFC 7946 data is WGS 84, but files exported from CAD / GIS without a
+    // "crs" member often carry projected coordinates: outside the degree
+    // range, the CRS is unknown (the caller may guess it).
+    if root.crs.is_null() {
+        let degrees = ds
+            .bounds()
+            .is_none_or(|b| b[0] >= -180.0 && b[2] <= 180.0 && b[1] >= -90.0 && b[3] <= 90.0);
+        if !degrees {
+            ds.crs = SourceCrs::default();
+        }
+    }
     Ok(ds)
 }
 
@@ -354,6 +365,15 @@ mod tests {
         }
         assert!(ds.features[3].geometry.is_none());
         assert_eq!(ds.features[1].geometry.as_ref().unwrap().coords()[0][2], 3.5);
+    }
+
+    #[test]
+    fn projected_coordinates_without_crs_are_not_wgs84() {
+        let t = r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[796000.5,2115000.25]}}]}"#;
+        let ds = read(t, "x").unwrap();
+        assert!(ds.crs.is_unknown());
+        let s = ds.guess_crs(Some((-96.11, 19.1)), 5);
+        assert!(s.iter().any(|s| s.entry.name.contains("UTM zone 14N")));
     }
 
     #[test]
