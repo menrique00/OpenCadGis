@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="ISO-8859-1" standalone="no" ?>
+<!DOCTYPE WMT_MS_Capabilities SYSTEM "http://schemas.opengis.net/wms/1.1.1/WMS_MS_Capabilities.dtd"
+ [
+ <!ELEMENT VendorSpecificCapabilities EMPTY>
+ ]>
+<!-- Synthetic WMS 1.1.1 capabilities with a DTD, in the style MapServer writes. -->
+<WMT_MS_Capabilities version="1.1.1">
+<Service>
+  <Name>OGC:WMS</Name>
+  <Title>Old server</Title>
+</Service>
+<Capability>
+  <Request>
+    <GetMap>
+      <Format>image/png</Format>
+      <DCPType><HTTP><Get><OnlineResource xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://old.example.org/wms?"/></Get></HTTP></DCPType>
+    </GetMap>
+  </Request>
+  <Layer>
+    <Name>topo</Name>
+    <Title>Topography</Title>
+    <SRS>EPSG:4326 EPSG:32614</SRS>
+    <LatLonBoundingBox minx="-180" miny="-90" maxx="180" maxy="90" />
+  </Layer>
+</Capability>
+</WMT_MS_Capabilities>

@@ -52,7 +52,8 @@ terminar la Fase 8. Cada parte tiene su documento:
 └───────────────────────────────────────┬──────────────────────────────────────────────┘
                                         │ usa (API sin red, sin GPU)
 ┌───────────────────────────── crates/ocs_geo ────────────────────────────────────────┐
-│ crs (catálogo, UTM, Transformer/proj4rs) · tiles (rejillas) · providers (ArcGIS, XYZ)│
+│ crs (catálogo, UTM, Transformer/proj4rs) · tiles (rejillas) · providers (ArcGIS,     │
+│ XYZ, WMS, WMTS)                                                                      │
 │ map (planificación, mallas reproyectadas) · cache (políticas) · geodesy · georef     │
 │ gis (GeoJSON, Shapefile, GeoPackage/WKB, CSV, WKT .prj) · surface (TIN, curvas)      │
 └──────────────────────────────────────────────────────────────────────────────────────┘
@@ -121,6 +122,7 @@ estructura de entidad del modelo CAD.
 |---|---|---|---|
 | `proj4rs` 0.3 | MIT OR Apache-2.0 | Transformaciones de coordenadas (port de PROJ.4 en Rust puro) | todas |
 | `rusqlite` 0.41 (`bundled`) | MIT | Caché de teselas en disco | escritorio |
+| `roxmltree` 0.21 | MIT OR Apache-2.0 | Capacidades XML de WMS y WMTS (ya estaba en el árbol: no añade crates a `Cargo.lock`) | todas |
 
 GDAL y PROJ (C) se evaluaron y se descartaron: requieren bibliotecas nativas
 y no compilan para la web (ver [gis.md](gis.md) §6). Los formatos SIG y

@@ -257,7 +257,7 @@ pub fn view(state: &State, sizing: crate::ui::modal::ModalSizing) -> Element<'_,
                 .text_size(12)
                 .padding([3, 6])
                 .width(Length::Fixed(150.0)),
-            field("https://…/MapServer  ·  https://…/{z}/{x}/{y}.png", &state.custom_url, GeoMapMsg::CustomUrl)
+            field("https://…/MapServer  ·  https://…/{z}/{x}/{y}.png  ·  WMS / WMTS: https://…?LAYERS=…", &state.custom_url, GeoMapMsg::CustomUrl)
                 .on_submit(msg(GeoMapMsg::AddCustom)),
             button(small(crate::tr!("geo-map", "add-custom"))).on_press(msg(GeoMapMsg::AddCustom)),
         ]

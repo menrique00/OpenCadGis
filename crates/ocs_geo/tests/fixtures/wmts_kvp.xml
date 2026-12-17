@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic WMTS capabilities: KVP only, a projected (UTM 14N) tile
+     matrix set listed fine-to-coarse, one matrix with another corner. -->
+<Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.0.0">
+  <ows:ServiceIdentification><ows:Title>Example WMTS</ows:Title></ows:ServiceIdentification>
+  <ows:ServiceProvider><ows:ProviderName>Example Mapping Agency</ows:ProviderName></ows:ServiceProvider>
+  <ows:OperationsMetadata>
+    <ows:Operation name="GetCapabilities"><ows:DCP><ows:HTTP><ows:Get xlink:href="https://maps.example.org/caps?"/></ows:HTTP></ows:DCP></ows:Operation>
+    <ows:Operation name="GetTile">
+      <ows:DCP><ows:HTTP>
+        <ows:Get xlink:href="https://maps.example.org/rest/">
+          <ows:Constraint name="GetEncoding"><ows:AllowedValues><ows:Value>RESTful</ows:Value></ows:AllowedValues></ows:Constraint>
+        </ows:Get>
+        <ows:Get xlink:href="https://maps.example.org/cgi/wmts?">
+          <ows:Constraint name="GetEncoding"><ows:AllowedValues><ows:Value>KVP</ows:Value></ows:AllowedValues></ows:Constraint>
+        </ows:Get>
+      </ows:HTTP></ows:DCP>
+    </ows:Operation>
+  </ows:OperationsMetadata>
+  <Contents>
+    <Layer>
+      <ows:Title>Base map</ows:Title>
+      <ows:Identifier>basemap</ows:Identifier>
+      <Style isDefault="true"><ows:Identifier>default</ows:Identifier></Style>
+      <Format>image/png</Format>
+      <TileMatrixSetLink><TileMatrixSet>utm14</TileMatrixSet></TileMatrixSetLink>
+    </Layer>
+    <Layer>
+      <ows:Title>Elevation shading</ows:Title>
+      <ows:Identifier>elevation</ows:Identifier>
+      <Style><ows:Identifier>plain</ows:Identifier></Style>
+      <Style isDefault="true"><ows:Identifier>hillshade</ows:Identifier></Style>
+      <Format>image/jpeg</Format>
+      <Format>image/png</Format>
+      <TileMatrixSetLink><TileMatrixSet>utm14</TileMatrixSet></TileMatrixSetLink>
+    </Layer>
+    <TileMatrixSet>
+      <ows:Identifier>utm14</ows:Identifier>
+      <ows:SupportedCRS>EPSG:32614</ows:SupportedCRS>
+      <TileMatrix><ows:Identifier>fine 1</ows:Identifier><ScaleDenominator>178571.42857142858</ScaleDenominator><TopLeftCorner>700000 2200000</TopLeftCorner><TileWidth>512</TileWidth><TileHeight>512</TileHeight><MatrixWidth>8</MatrixWidth><MatrixHeight>8</MatrixHeight></TileMatrix>
+      <TileMatrix><ows:Identifier>odd</ows:Identifier><ScaleDenominator>89285.71428571429</ScaleDenominator><TopLeftCorner>600000 2200000</TopLeftCorner><TileWidth>512</TileWidth><TileHeight>512</TileHeight><MatrixWidth>16</MatrixWidth><MatrixHeight>16</MatrixHeight></TileMatrix>
+      <TileMatrix><ows:Identifier>coarse</ows:Identifier><ScaleDenominator>357142.85714285716</ScaleDenominator><TopLeftCorner>700000 2200000</TopLeftCorner><TileWidth>512</TileWidth><TileHeight>512</TileHeight><MatrixWidth>4</MatrixWidth><MatrixHeight>4</MatrixHeight></TileMatrix>
+    </TileMatrixSet>
+  </Contents>
+</Capabilities>

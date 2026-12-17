@@ -10,8 +10,15 @@
 //! [`Provider::metadata_url`] → host fetches → [`Provider::apply_metadata`]
 //! (grid, CRS, extent, attribution taken from the service itself) →
 //! [`Provider::tile_url`] → host fetches → [`validate_tile`].
+//!
+//! Kinds: ArcGIS MapServer (`arcgis`), XYZ templates (`xyz`), OGC WMTS
+//! (`wmts`) and OGC WMS (`wms`, tiled on a regular grid). The OGC ones share
+//! their URL, XML and CRS rules (`ows`).
 
 mod arcgis;
+mod ows;
+mod wms;
+mod wmts;
 mod xyz;
 
 pub use arcgis::{esri_wkid_to_epsg, parse_mapserver, MapServerInfo};
@@ -30,7 +37,9 @@ pub enum ProviderKind {
     ArcGisMapServer,
     /// URL template with `{z}`, `{x}`, `{y}` on the Web Mercator grid.
     Xyz,
+    /// OGC Web Map Service (1.1.1 / 1.3.0), requested tile by tile.
     Wms,
+    /// OGC Web Map Tile Service 1.0.0 (KVP or RESTful).
     Wmts,
     ArcGisImageServer,
     ArcGisVectorTileServer,
@@ -47,7 +56,10 @@ impl ProviderKind {
     ];
 
     pub fn is_supported(self) -> bool {
-        matches!(self, ProviderKind::ArcGisMapServer | ProviderKind::Xyz)
+        matches!(
+            self,
+            ProviderKind::ArcGisMapServer | ProviderKind::Xyz | ProviderKind::Wms | ProviderKind::Wmts
+        )
     }
 
     pub fn label(self) -> &'static str {
@@ -81,7 +93,11 @@ pub struct ProviderConfig {
     pub id: String,
     pub name: String,
     pub kind: ProviderKind,
-    /// Service URL (`…/MapServer`) or XYZ template (`…/{z}/{x}/{y}.png`).
+    /// Service URL (`…/MapServer`), XYZ template (`…/{z}/{x}/{y}.png`) or
+    /// OGC service address. For WMS and WMTS, the usual parameters in the
+    /// URL choose what is shown (`LAYERS=`/`LAYER=`, `STYLES=`/`STYLE=`,
+    /// `FORMAT=`, `CRS=`, `TILEMATRIXSET=`); others go to the server as they
+    /// are.
     pub url: String,
     pub style: MapStyle,
     /// Attribution shown when the service does not state one (XYZ).
@@ -220,16 +236,24 @@ pub struct ServiceInfo {
     pub export_tiles_allowed: Option<bool>,
 }
 
+/// What an OGC provider read from its capabilities to build tile requests.
+#[derive(Debug, Clone, PartialEq)]
+enum Ogc {
+    Wms(wms::Wms),
+    Wmts(wmts::Wmts),
+}
+
 /// A configured provider, with the service description once applied.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
     pub config: ProviderConfig,
     info: Option<ServiceInfo>,
+    ogc: Option<Ogc>,
 }
 
 impl Provider {
     /// Validates the configuration. XYZ providers are connected at once
-    /// (their grid is the standard one); ArcGIS ones after
+    /// (their grid is the standard one); ArcGIS, WMS and WMTS ones after
     /// [`Self::apply_metadata`].
     pub fn new(config: ProviderConfig) -> Result<Self, ProviderError> {
         if !config.kind.is_supported() {
@@ -241,9 +265,17 @@ impl Provider {
                 None
             }
             ProviderKind::Xyz => Some(xyz::info(&config)?),
+            ProviderKind::Wms => {
+                wms::metadata_url(&config.url)?;
+                None
+            }
+            ProviderKind::Wmts => {
+                wmts::metadata_url(&config.url)?;
+                None
+            }
             _ => unreachable!("checked by is_supported"),
         };
-        Ok(Self { config, info })
+        Ok(Self { config, info, ogc: None })
     }
 
     /// The URL of the service description, or `None` when the provider
@@ -253,16 +285,27 @@ impl Provider {
             ProviderKind::ArcGisMapServer => arcgis::service_url(&self.config.url)
                 .ok()
                 .map(|base| format!("{base}?f=json")),
+            ProviderKind::Wms => wms::metadata_url(&self.config.url).ok(),
+            ProviderKind::Wmts => wmts::metadata_url(&self.config.url).ok(),
             _ => None,
         }
     }
 
     /// Reads the service description fetched from [`Self::metadata_url`].
     pub fn apply_metadata(&mut self, body: &[u8]) -> Result<&ServiceInfo, ProviderError> {
-        let info = match self.config.kind {
-            ProviderKind::ArcGisMapServer => arcgis::service_info(body)?,
+        let (info, ogc) = match self.config.kind {
+            ProviderKind::ArcGisMapServer => (arcgis::service_info(body)?, None),
+            ProviderKind::Wms => {
+                let (info, wms) = wms::service_info(&self.config, body)?;
+                (info, Some(Ogc::Wms(wms)))
+            }
+            ProviderKind::Wmts => {
+                let (info, wmts) = wmts::service_info(&self.config.url, body)?;
+                (info, Some(Ogc::Wmts(wmts)))
+            }
             _ => return Err(ProviderError::Unsupported(self.config.kind)),
         };
+        self.ogc = ogc;
         Ok(self.info.insert(info))
     }
 
@@ -305,6 +348,11 @@ impl Provider {
                 Ok(format!("{base}/tile/{}/{}/{}", tile.level, tile.row, tile.col))
             }
             ProviderKind::Xyz => Ok(xyz::tile_url(&self.config.url, tile, self.config.api_key.as_deref())),
+            ProviderKind::Wms | ProviderKind::Wmts => match &self.ogc {
+                Some(Ogc::Wms(wms)) => wms.tile_url(grid, tile),
+                Some(Ogc::Wmts(wmts)) => wmts.tile_url(tile),
+                None => Err(ProviderError::NotConnected),
+            },
             kind => Err(ProviderError::Unsupported(kind)),
         }
     }
@@ -319,7 +367,8 @@ pub enum TileFormat {
 }
 
 /// Checks downloaded tile bytes by their signature (the HTTP status alone is
-/// not enough: ArcGIS answers some errors with HTTP 200 and a JSON body).
+/// not enough: ArcGIS answers some errors with HTTP 200 and a JSON body, WMS
+/// and WMTS servers with an XML exception report).
 pub fn validate_tile(bytes: &[u8]) -> Result<TileFormat, ProviderError> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return Ok(TileFormat::Jpeg);
@@ -330,7 +379,7 @@ pub fn validate_tile(bytes: &[u8]) -> Result<TileFormat, ProviderError> {
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Ok(TileFormat::Webp);
     }
-    if let Some(err) = arcgis::error_in(bytes) {
+    if let Some(err) = arcgis::error_in(bytes).or_else(|| ows::exception_in(bytes)) {
         return Err(err);
     }
     Err(ProviderError::InvalidTile(if bytes.is_empty() {
@@ -477,6 +526,10 @@ mod tests {
         assert!(matches!(
             validate_tile(br#"{"error":{"code":404,"message":"Not Found","details":[]}}"#),
             Err(ProviderError::Service { code: Some(404), .. })
+        ));
+        assert!(matches!(
+            validate_tile(b"<ServiceExceptionReport><ServiceException>Invalid BBOX</ServiceException></ServiceExceptionReport>"),
+            Err(ProviderError::Service { message, .. }) if message == "Invalid BBOX"
         ));
         assert!(matches!(validate_tile(b""), Err(ProviderError::InvalidTile(_))));
         assert!(matches!(validate_tile(b"<html>proxy login</html>"), Err(ProviderError::InvalidTile(_))));
