@@ -54,6 +54,25 @@ pub(crate) fn words(s: &str) -> Vec<String> {
     out
 }
 
+/// Whether `points` (in `crs`) fall inside the CRS's area of use. A CRS
+/// outside the EPSG catalogue (custom) is trusted.
+fn fits_area_of_use(crs: &CrsDef, points: &[(f64, f64)]) -> bool {
+    let Some(entry) = crs.epsg().and_then(ocs_geo::crs::regional::get) else {
+        return !crs.is_geographic() || ocs_geo::crs::regional::looks_geographic(points);
+    };
+    let Some(wgs84) = ocs_geo::crs::regional::get(4326).and_then(|e| e.to_def()) else {
+        return true;
+    };
+    let Ok(t) = Transformer::new(crs, &wgs84) else {
+        return true;
+    };
+    let inside = points
+        .iter()
+        .filter(|&&(x, y)| t.transform(x, y).is_ok_and(|(lon, lat)| entry.contains(lon, lat, 0.25)))
+        .count();
+    inside as f64 >= 0.9 * points.len() as f64
+}
+
 /// A valid layer name from a dataset name.
 fn layer_name(name: &str) -> String {
     let clean: String = name
@@ -294,6 +313,43 @@ impl OpenCADStudio {
         Ok(Some(def))
     }
 
+    /// The CRS of a dataset whose file does not declare one, guessed from
+    /// its coordinates (`None` keeps the old rule: the data is taken in the
+    /// drawing CRS).
+    ///
+    /// * Data that fits the drawing CRS's area of use is taken in it.
+    /// * Otherwise the EPSG systems that place the data inside their area of
+    ///   use are ranked (nearest to where the user works first, then modern
+    ///   datum, UTM, most specific area) and the first is used; the next
+    ///   ones are reported so the user can force another with `CRS <id>`.
+    pub(in crate::app) fn gis_guess_crs(&mut self, i: usize, ds: &Dataset) -> Option<CrsDef> {
+        let pts = ds.sample_xy(200);
+        if pts.is_empty() {
+            return None;
+        }
+        if let Some(drawing) = self.drawing_crs(i).0 {
+            if fits_area_of_use(&drawing, &pts) {
+                return None;
+            }
+        }
+        let reference = self.geo_reference_hint(i);
+        let suggestions = ds.guess_crs(reference, 4);
+        let first = suggestions.first()?;
+        let def = first.entry.to_def()?;
+        let others = suggestions[1..]
+            .iter()
+            .map(|s| format!("{} ({})", s.entry.id(), s.entry.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.command_line.push_info(&crate::tr!(
+            "geo-gis",
+            "crs-guessed",
+            crs = format!("{} — {}", def.id, def.name),
+            others = if others.is_empty() { "-".to_string() } else { others }
+        ));
+        Some(def)
+    }
+
     fn gis_import(&mut self, i: usize, args: &[String]) {
         let Some(path) = args.first() else {
             self.command_line.push_info(&crate::tr!("geo-gis", "import-usage"));
@@ -327,7 +383,9 @@ impl OpenCADStudio {
         let was_empty = self.tabs[i].scene.model_space_extents().is_none();
         for mut ds in datasets {
             let source = match self.gis_source_crs(&ds, crs.as_deref()) {
-                Ok(s) => s,
+                Ok(Some(s)) => Some(s),
+                // The file does not say: guess from the coordinates.
+                Ok(None) => self.gis_guess_crs(i, &ds),
                 Err(e) => {
                     self.command_line.push_error(&e);
                     return;
@@ -639,6 +697,50 @@ mod tests {
         let _ = app.update(Message::History(crate::ui::messages::HistoryMsg::Undo));
         assert!(gis_entities(&app).is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn import_without_crs_guesses_it_from_the_coordinates() {
+        // Projected coordinates, no CRS in the file, a drawing in UTM 14N
+        // (Veracruz) open in another tab: the guess uses that location.
+        let dir = temp("guess");
+        let path = dir.join("madrid.csv");
+        std::fs::write(&path, "ID;X;Y\n1;440000;4474000\n2;441500;4475200\n").unwrap();
+        let mut app = fresh();
+        let _ = app.dispatch_command("GEOCRS 25830");
+        let i = app.active_tab;
+        app.tabs[i].scene.add_entity(EntityType::Line(document::entities::Line::from_points(
+            document::types::Vector3::new(440_000.0, 4_474_000.0, 0.0),
+            document::types::Vector3::new(440_100.0, 4_474_100.0, 0.0),
+        )));
+        // Same area as the drawing CRS: taken in it, no guess.
+        let _ = app.dispatch_command(&format!("GEOIMPORT \"{}\"", path.display()));
+        let log = app.command_line.history_plain_text();
+        assert!(!log.contains("EPSG:25830 —") || !log.contains("Other candidates"), "{log}");
+
+        // A new drawing without CRS, the Madrid drawing as reference: the
+        // guess is ETRS89 / UTM 30N, adopted by the drawing.
+        app.tabs.push(crate::app::tab_document::DocumentTab::new_drawing(2));
+        app.active_tab = app.tabs.len() - 1;
+        let j = app.active_tab;
+        let _ = app.dispatch_command(&format!("GEOIMPORT \"{}\"", path.display()));
+        assert_eq!(app.drawing_crs(j).0.map(|d| d.id).as_deref(), Some("EPSG:25830"));
+
+        // GeoJSON in UTM without a "crs" member is no longer read as WGS 84.
+        let gj = dir.join("utm.geojson");
+        std::fs::write(&gj, r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[440500.5,4474500.5]}}]}"#).unwrap();
+        let _ = app.dispatch_command(&format!("GEOIMPORT \"{}\"", gj.display()));
+        let pts: Vec<f64> = app.tabs[j]
+            .scene
+            .session
+            .document
+            .entities()
+            .filter_map(|e| match e {
+                EntityType::Point(p) if p.common.layer == "utm" => Some(p.location.x),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pts, vec![440_500.5], "kept in place, not reprojected from degrees");
     }
 
     #[test]

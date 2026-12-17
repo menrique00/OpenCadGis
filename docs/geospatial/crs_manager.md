@@ -82,9 +82,42 @@ Definido en `crates/ocs_geo/src/crs/catalog.json` (embebido en el binario):
   cadena con PROJ y deduce el tipo. Se guardan como JSON
   (`custom_to_json` / `load_custom_json`, carga atómica). Dónde guardarlos
   (preferencias de usuario o dibujo) se decide al integrar la interfaz.
-- Se descartó la feature `crs-definitions` de `proj4rs` (miles de entradas)
-  para no inflar la versión web; puede activarse más adelante si se necesita
-  el registro EPSG completo.
+- **Registro EPSG completo** (`crs::regional`): además del catálogo
+  curado, `by_epsg` y `get` resuelven cualquiera de los ~5 800 sistemas
+  proyectados y geográficos 2D vigentes de la base EPSG que `proj4rs` sabe
+  ejecutar. Es el mismo catálogo que usa gis-rust
+  (`regional_catalog.json.gz`, ~190 KB, generado con
+  `tools/make_crs_catalog.py` desde el `proj.db` de PROJ): cada sistema
+  lleva su área de uso (texto y rectángulo), los países donde se usa y una
+  nota de precisión del datum. La cadena PROJ sale de `crs-definitions`
+  (validada contra pyproj; el crate ya estaba en el árbol de dependencias de
+  la aplicación) o, si no está, del propio catálogo. `proj4rs` no tiene
+  rejillas: `+datum=NAD27` se sustituye por Clarke 1866 + el desplazamiento
+  medio EPSG:1173 (~10 m) y se quitan los `+nadgrids=<archivo>` (queda el
+  `+towgs84`).
+- **Nombres EPSG y ESRI**: `regional::code_by_name` reconoce el nombre de
+  cualquier sistema en ambas grafías (`NAD83 / UTM zone 14N` =
+  `NAD_1983_UTM_Zone_14N`); lo usan `get` y la lectura de `.prj`.
+
+### 3.1 Adivinar el CRS de unas coordenadas
+
+`regional::suggest(puntos, referencia, límite)` (y `Dataset::guess_crs`)
+convierte una muestra de hasta 24 puntos a WGS 84 con cada sistema del
+catálogo del mismo tipo (grados → geográficos; el resto → proyectados) y se
+queda con los que dejan el 90 % de los puntos dentro de su área de uso
+(margen 0,25°). Ordena por:
+
+1. distancia a la referencia (lon, lat) en tramos crecientes (< 50 km,
+   < 150 km, < 350 km…), si hay referencia;
+2. sistemas que no sean duplicados con ejes cambiados (`… (N-E)`);
+3. datum moderno (WGS 84, ITRF, SIRGAS, ETRS89, GDA2020, NAD83(2011));
+4. sin nota de precisión del datum;
+5. UTM;
+6. área de uso más pequeña (el más específico).
+
+Sin referencia, unas coordenadas UTM encajan en la misma zona de cualquier
+rejilla UTM del mundo: la sugerencia es ambigua y por eso se informan las
+alternativas.
 
 ## 4. Detección automática de zona UTM
 
@@ -176,10 +209,24 @@ ventana) con:
 - **CRS del dibujo** y **CRS de visualización** actuales, con su origen
   (asignado en la sesión, leído de GEODATA, o nombre de GEODATA no reconocido)
   y botones *Quitar*.
-- **Búsqueda** por código EPSG, nombre o alias sobre el catálogo completo
-  (integrado + 120 zonas UTM + personalizados), con límite de 200 filas.
+- **Selector en cascada región → país → sistema** (como en gis-rust y
+  epa-rust): la primera columna lista las regiones del catálogo EPSG
+  (Mundial, Norteamérica, Centroamérica y Caribe, Sudamérica, Europa…),
+  más *Sugeridos para este dibujo* y *Personalizados*; la segunda, los
+  países de la región con su número de sistemas (con filtro); la tercera,
+  los sistemas del país con su área de uso, filtrables por texto y por tipo
+  (todos / proyectados / geográficos).
+- **Búsqueda global** por código EPSG, nombre, alias, país o zona sobre todo
+  el catálogo (curado + personalizados + registro EPSG), con límite de 600
+  filas.
+- **Sugeridos para este dibujo**: al abrir el diálogo se calculan los
+  sistemas que sitúan la extensión del dibujo dentro de su área de uso
+  (§3.1), tomando como referencia la ubicación de otro dibujo abierto con
+  CRS. Si el dibujo no tiene CRS, el diálogo se abre en esa lista con la
+  primera sugerencia seleccionada (no se asigna sin pulsar *Asignar*). Si lo
+  tiene, se abre en su región y país.
 - **Detalles** del CRS seleccionado: identificador, nombre, tipo, ámbito,
-  alias, unidades, proyección, elipsoide, origen, factor de escala, falso
+  países, rectángulo del área de uso, nota del datum, alias, unidades, proyección, elipsoide, origen, factor de escala, falso
   origen y cadena PROJ. Botones *Asignar al dibujo* / *Usar para
   visualización*.
 - **Detectar zona UTM** a partir de longitud/latitud (acepta coma decimal):

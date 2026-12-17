@@ -15,8 +15,9 @@
 //! OCS_GEOSPATIAL), undoable, and saved with the file.
 
 use super::{Message, ModalKind, OpenCADStudio};
-use crate::ui::window::geo_crs::{GeoCrsMsg, Note, ResultRow, State};
+use crate::ui::window::geo_crs::{CountryRow, GeoCrsMsg, Group, KindFilter, Note, ResultRow, State};
 use iced::Task;
+use ocs_geo::crs::regional::{self, RegionalEntry};
 use ocs_geo::crs::{utm_zone, CrsCatalog, CrsDef, Transformer};
 use super::geo_project::{self, GeoProject};
 
@@ -25,7 +26,9 @@ inventory::submit!(crate::command::CommandRegistration {
 });
 
 /// Rows the result list shows at most; the rest are counted.
-const MAX_RESULTS: usize = 200;
+const MAX_RESULTS: usize = 600;
+/// Systems suggested for the drawing's content.
+const MAX_SUGGESTIONS: usize = 40;
 /// The user's custom CRS, under the config directory.
 const CUSTOM_FILE: &str = "geo_custom_crs.json";
 
@@ -115,7 +118,87 @@ fn format_xy(def: &CrsDef, (x, y): (f64, f64)) -> String {
     }
 }
 
+/// Whether every word of `filter` is in the row (accent-insensitive).
+fn row_matches(r: &ResultRow, words: &[String]) -> bool {
+    let hay = regional::normalize(&format!("{} {} {}", r.id, r.name, r.detail));
+    words.iter().all(|w| hay.contains(w.as_str()))
+}
+
+fn filter_words(filter: &str) -> Vec<String> {
+    regional::normalize(filter).split_whitespace().map(str::to_string).collect()
+}
+
+/// A catalogue row with its area of use (and datum caveat) as detail.
+fn regional_row(e: &RegionalEntry) -> ResultRow {
+    let mut detail = e.area().to_string();
+    if e.note.is_some() {
+        detail = format!("{detail}  ⚠ {}", crate::tr!("geo-crs", "datum-approx"));
+    }
+    ResultRow { id: e.id(), name: e.name.clone(), detail }
+}
+
+fn def_row(d: &CrsDef) -> ResultRow {
+    ResultRow {
+        id: d.id.clone(),
+        name: d.name.clone(),
+        detail: d.area.clone().unwrap_or_default(),
+    }
+}
+
+/// Points to guess a drawing's CRS from: its model-space extents.
+pub(crate) fn extents_sample((min, max): ((f64, f64), (f64, f64))) -> Vec<(f64, f64)> {
+    let c = ((min.0 + max.0) / 2.0, (min.1 + max.1) / 2.0);
+    vec![min, (max.0, min.1), max, (min.0, max.1), c]
+}
+
 impl OpenCADStudio {
+    /// Where the user's data probably is, as (lon, lat): the active drawing's
+    /// reference point, else that of another open drawing with a CRS.
+    pub(in crate::app) fn geo_reference_hint(&self, i: usize) -> Option<(f64, f64)> {
+        std::iter::once(i)
+            .chain((0..self.tabs.len()).filter(|&k| k != i))
+            .find_map(|k| {
+                let p = self.geo_project(k);
+                if let Some(r) = p.reference {
+                    return Some(r);
+                }
+                // A drawing whose CRS comes from GEODATA has no stored
+                // reference: compute it.
+                let (def, _) = self.drawing_crs(k);
+                let def = def?;
+                let mut p = p;
+                p.native_crs = Some(def.id.clone());
+                self.refresh_geo_reference(k, &mut p);
+                p.reference
+            })
+    }
+
+    /// Systems of the EPSG catalogue that place drawing `i`'s content
+    /// inside their area of use.
+    fn drawing_crs_suggestions(&self, i: usize) -> Vec<ResultRow> {
+        let Some((a, b)) = self.tabs.get(i).and_then(|t| t.scene.model_space_extents()) else {
+            return Vec::new();
+        };
+        let pts = extents_sample(((a.x as f64, a.y as f64), (b.x as f64, b.y as f64)));
+        let reference = (0..self.tabs.len())
+            .filter(|&k| k != i)
+            .find_map(|k| self.geo_project(k).reference);
+        regional::suggest(&pts, reference, MAX_SUGGESTIONS)
+            .into_iter()
+            .map(|s| {
+                let mut row = regional_row(s.entry);
+                if let Some(d) = s.distance_km {
+                    row.detail = format!(
+                        "{} · {}",
+                        crate::tr!("geo-crs", "distance", km = format!("{d:.0}")),
+                        row.detail
+                    );
+                }
+                row
+            })
+            .collect()
+    }
+
     /// The system name GEODATA gives itself, if the drawing has one.
     fn geodata_crs_name(&self, i: usize) -> Option<String> {
         let geo = self.tabs.get(i)?.scene.geo_data()?;
@@ -309,9 +392,34 @@ impl OpenCADStudio {
 
     pub(in crate::app) fn open_geo_crs_dialog(&mut self) {
         let mut state = self.geo.dialog.take().unwrap_or_default();
-        // Start on the drawing's CRS, so its parameters show at once.
-        if let (Some(def), _) = self.drawing_crs(self.active_tab) {
-            state.selected = Some(def.id);
+        let i = self.active_tab;
+        state.regions = regional::regions().iter().map(|r| r.name.clone()).collect();
+        state.catalog_info = crate::tr!(
+            "geo-crs",
+            "catalog-info",
+            count = regional::len(),
+            version = regional::version().to_string()
+        );
+        state.suggestions = self.drawing_crs_suggestions(i);
+        // Start on the drawing's CRS, in its region and country, so its
+        // parameters show at once; without one, on the suggestions.
+        match self.drawing_crs(i) {
+            (Some(def), _) => {
+                if def.is_custom() {
+                    state.group = Group::Custom;
+                } else if let Some(country) = def.epsg().and_then(regional::home_country) {
+                    if let Some(r) = regional::region_of_country(country) {
+                        state.group = Group::Region(r);
+                        state.country = Some(country.to_string());
+                    }
+                }
+                state.selected = Some(def.id);
+            }
+            (None, _) if !state.suggestions.is_empty() => {
+                state.group = Group::Suggested;
+                state.selected = state.suggestions.first().map(|r| r.id.clone());
+            }
+            _ => {}
         }
         self.geo.dialog = Some(state);
         self.refresh_geo_crs_dialog();
@@ -326,6 +434,21 @@ impl OpenCADStudio {
         };
         match m {
             GeoCrsMsg::Query(q) => state.query = q,
+            GeoCrsMsg::Group(g) => {
+                if state.group != g {
+                    state.country = None;
+                    state.country_filter.clear();
+                }
+                state.group = g;
+                state.query.clear();
+            }
+            GeoCrsMsg::Country(c) => {
+                state.country = Some(c);
+                state.query.clear();
+            }
+            GeoCrsMsg::CountryFilter(f) => state.country_filter = f,
+            GeoCrsMsg::ListFilter(f) => state.list_filter = f,
+            GeoCrsMsg::Kind(k) => state.kind = k,
             GeoCrsMsg::Select(id) => state.selected = Some(id),
             GeoCrsMsg::SetDrawing => {
                 if let Some(id) = state.selected.clone() {
@@ -463,13 +586,84 @@ impl OpenCADStudio {
             .unwrap_or_else(|| crate::tr!("geo-crs", "same-as-drawing"));
 
         let catalog = &self.geo.catalog;
-        let matches = catalog.search(&state.query);
+
+        // Countries of the selected region.
+        state.countries = match state.group {
+            Group::Region(r) => {
+                let f = regional::normalize(state.country_filter.trim());
+                regional::regions()
+                    .get(r)
+                    .map(|region| {
+                        region
+                            .countries
+                            .iter()
+                            .filter(|c| f.is_empty() || regional::normalize(&c.name).contains(&f))
+                            .map(|c| CountryRow { id: c.id.clone(), name: c.name.clone(), count: c.count })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+
+        // Systems: the global search when typed, else the selected group.
+        let words = filter_words(&state.list_filter);
+        let kind_ok = |geographic: bool| match state.kind {
+            KindFilter::All => true,
+            KindFilter::Projected => !geographic,
+            KindFilter::Geographic => geographic,
+        };
+        let (title, matches): (String, Vec<ResultRow>) = if !state.query.trim().is_empty() {
+            let q = state.query.trim();
+            // Custom and curated entries first (they carry aliases such as
+            // UTM84-14N), then the whole EPSG catalogue.
+            let mut rows: Vec<ResultRow> = catalog
+                .search(q)
+                .iter()
+                .filter(|d| kind_ok(d.is_geographic()))
+                .map(def_row)
+                .collect();
+            for e in regional::search(q, state.kind, MAX_RESULTS * 2) {
+                if !rows.iter().any(|r| r.id == e.id()) {
+                    rows.push(regional_row(e));
+                }
+            }
+            (crate::tr!("geo-crs", "search-results", query = q.to_string()), rows)
+        } else {
+            match state.group {
+                Group::Suggested => (
+                    crate::tr!("geo-crs", "suggested", count = state.suggestions.len()),
+                    state
+                        .suggestions
+                        .iter()
+                        .filter(|r| catalog.get(&r.id).is_some_and(|d| kind_ok(d.is_geographic())))
+                        .cloned()
+                        .collect(),
+                ),
+                Group::Custom => (
+                    crate::tr!("geo-crs", "custom-group"),
+                    catalog.custom().iter().filter(|d| kind_ok(d.is_geographic())).map(def_row).collect(),
+                ),
+                Group::Region(_) => match &state.country {
+                    Some(c) => (
+                        // A country's id is its name, but for the worldwide group.
+                        regional::regions()
+                            .iter()
+                            .flat_map(|r| r.countries.iter())
+                            .find(|x| &x.id == c)
+                            .map(|x| x.name.clone())
+                            .unwrap_or_else(|| c.clone()),
+                        regional::list(c, state.kind, "").into_iter().map(regional_row).collect(),
+                    ),
+                    None => (crate::tr!("geo-crs", "systems"), Vec::new()),
+                },
+                Group::None => (crate::tr!("geo-crs", "systems"), Vec::new()),
+            }
+        };
+        let matches: Vec<ResultRow> = matches.into_iter().filter(|r| row_matches(r, &words)).collect();
+        state.list_title = format!("{title} ({})", matches.len());
         state.hidden_results = matches.len().saturating_sub(MAX_RESULTS);
-        state.results = matches
-            .into_iter()
-            .take(MAX_RESULTS)
-            .map(|d| ResultRow { id: d.id, name: d.name })
-            .collect();
+        state.results = matches.into_iter().take(MAX_RESULTS).collect();
 
         let selected = state.selected.as_deref().and_then(|id| catalog.get(id));
         state.selected_is_custom = selected.as_ref().is_some_and(CrsDef::is_custom);
@@ -518,6 +712,32 @@ fn details_rows(def: &CrsDef) -> Vec<(String, String)> {
     ];
     if let Some(area) = &def.area {
         rows.push((crate::tr!("geo-crs", "area"), area.clone()));
+    }
+    if let Some(e) = def.epsg().and_then(regional::get) {
+        let countries = e.countries();
+        if e.world {
+            rows.push((crate::tr!("geo-crs", "countries"), crate::tr!("geo-crs", "worldwide")));
+        } else if !countries.is_empty() {
+            let mut list = countries.iter().take(12).copied().collect::<Vec<_>>().join(", ");
+            if countries.len() > 12 {
+                list.push('…');
+            }
+            rows.push((crate::tr!("geo-crs", "countries"), list));
+        }
+        let [w, s, e_, n] = e.bbox;
+        rows.push((
+            crate::tr!("geo-crs", "bbox"),
+            format!("{w}° / {s}° / {e_}° / {n}°"),
+        ));
+        if let Some(note) = e.note {
+            rows.push((
+                crate::tr!("geo-crs", "datum"),
+                match note {
+                    regional::DatumNote::Grid => crate::tr!("geo-crs", "datum-grid"),
+                    regional::DatumNote::Approximate => crate::tr!("geo-crs", "datum-approx"),
+                },
+            ));
+        }
     }
     if !def.aliases.is_empty() {
         rows.push((crate::tr!("geo-crs", "aliases"), def.aliases.join(", ")));
@@ -656,13 +876,17 @@ mod tests {
         let mut app = fresh();
         let _ = app.dispatch_command("GEOCRS");
         assert_eq!(app.active_modal, Some(ModalKind::GeoCrs));
-        assert!(dialog(&app).results.len() > 120, "built-in + every UTM zone");
+        // An empty drawing: nothing to suggest, nothing listed yet.
+        assert!(dialog(&app).suggestions.is_empty());
+        assert!(dialog(&app).results.is_empty());
+        assert!(dialog(&app).regions.len() >= 8);
 
+        // The global search puts the curated entry (alias UTM84-14N) first,
+        // then the rest of the EPSG catalogue.
         let _ = app.on_geo_crs(M::Query("utm zone 14n".into()));
-        assert_eq!(
-            dialog(&app).results.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            vec!["EPSG:32614"]
-        );
+        let ids: Vec<&str> = dialog(&app).results.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids[0], "EPSG:32614");
+        assert!(ids.contains(&"EPSG:26914"), "NAD83 / UTM zone 14N from the full catalogue");
         let _ = app.on_geo_crs(M::Select("EPSG:32614".into()));
         assert!(dialog(&app).details.iter().any(|(_, v)| v.contains("0.9996")));
         let _ = app.on_geo_crs(M::SetDrawing);
@@ -694,6 +918,68 @@ mod tests {
         assert_eq!(drawing_id(&app).as_deref(), Some("EPSG:32614"));
         let _ = app.on_geo_crs(M::ClearDisplay);
         assert!(app.display_crs(app.active_tab).is_none());
+    }
+
+    #[test]
+    fn dialog_region_country_system_cascade() {
+        let mut app = fresh();
+        let _ = app.dispatch_command("GEOCRS");
+        let europe = dialog(&app).regions.iter().position(|r| r == "Europa").expect("Europa");
+        let _ = app.on_geo_crs(M::Group(Group::Region(europe)));
+        assert!(dialog(&app).countries.iter().any(|c| c.id == "España"));
+        assert!(dialog(&app).results.is_empty(), "no country chosen yet");
+        let _ = app.on_geo_crs(M::CountryFilter("espa".into()));
+        assert_eq!(dialog(&app).countries.len(), 1);
+        let _ = app.on_geo_crs(M::Country("España".into()));
+        assert!(dialog(&app).results.iter().any(|r| r.id == "EPSG:25830"));
+        assert!(dialog(&app).list_title.starts_with("España"));
+
+        // Narrow the list, then by kind.
+        let _ = app.on_geo_crs(M::ListFilter("utm 30n".into()));
+        assert!(dialog(&app).results.iter().all(|r| r.name.contains("30N")));
+        let _ = app.on_geo_crs(M::ListFilter(String::new()));
+        let _ = app.on_geo_crs(M::Kind(KindFilter::Geographic));
+        let rows = dialog(&app).results.clone();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| app.geo.catalog.get(&r.id).is_some_and(|d| d.is_geographic())));
+        let _ = app.on_geo_crs(M::Kind(KindFilter::All));
+
+        // Assigning a system of the full catalogue.
+        let _ = app.on_geo_crs(M::Select("EPSG:25830".into()));
+        assert!(dialog(&app).details.iter().any(|(_, v)| v.contains("España")));
+        let _ = app.on_geo_crs(M::SetDrawing);
+        assert_eq!(drawing_id(&app).as_deref(), Some("EPSG:25830"));
+
+        // Reopened, the dialog starts on the drawing CRS's country.
+        let _ = app.update(Message::CloseModal);
+        let _ = app.dispatch_command("GEOCRS");
+        assert_eq!(dialog(&app).group, Group::Region(europe));
+        assert!(dialog(&app).country.is_some());
+        assert_eq!(dialog(&app).selected.as_deref(), Some("EPSG:25830"));
+
+        // The worldwide group.
+        let _ = app.on_geo_crs(M::Group(Group::Region(0)));
+        let _ = app.on_geo_crs(M::Country(regional::WORLD.into()));
+        assert!(dialog(&app).results.iter().any(|r| r.id == "EPSG:3857"));
+    }
+
+    #[test]
+    fn dialog_suggests_systems_for_a_drawing_without_crs() {
+        let mut app = fresh();
+        let i = app.active_tab;
+        // A drawing in UTM 14N coordinates (Veracruz), no CRS yet.
+        app.tabs[i].scene.add_entity(document::EntityType::Line(document::entities::Line::from_points(
+            document::types::Vector3::new(796_000.0, 2_115_000.0, 0.0),
+            document::types::Vector3::new(797_000.0, 2_116_000.0, 0.0),
+        )));
+        let _ = app.dispatch_command("GEOCRS");
+        let d = dialog(&app);
+        assert!(!d.suggestions.is_empty());
+        assert_eq!(d.group, Group::Suggested);
+        assert!(d.selected.is_some());
+        assert!(d.results.iter().all(|r| !app.geo.catalog.get(&r.id).unwrap().is_geographic()));
+        // UTM 14N is among them.
+        assert!(d.suggestions.iter().any(|r| r.name.contains("UTM zone 14N")));
     }
 
     #[test]
