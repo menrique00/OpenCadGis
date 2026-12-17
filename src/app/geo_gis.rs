@@ -332,7 +332,7 @@ impl OpenCADStudio {
                 return None;
             }
         }
-        let reference = self.geo_reference_hint(i);
+        let reference = self.geo_reference_hint(i, false);
         let suggestions = ds.guess_crs(reference, 4);
         let first = suggestions.first()?;
         let def = first.entry.to_def()?;
@@ -736,7 +736,7 @@ mod tests {
             .document
             .entities()
             .filter_map(|e| match e {
-                EntityType::Point(p) if p.common.layer == "utm" => Some(p.location.x),
+                EntityType::Point(p) if p.common.layer == "GIS-utm" => Some(p.location.x),
                 _ => None,
             })
             .collect();

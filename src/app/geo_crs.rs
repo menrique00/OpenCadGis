@@ -152,21 +152,17 @@ pub(crate) fn extents_sample((min, max): ((f64, f64), (f64, f64))) -> Vec<(f64, 
 }
 
 impl OpenCADStudio {
-    /// Where the user's data probably is, as (lon, lat): the active drawing's
-    /// reference point, else that of another open drawing with a CRS.
-    pub(in crate::app) fn geo_reference_hint(&self, i: usize) -> Option<(f64, f64)> {
+    /// Where the user's data probably is, as (lon, lat): the centre of the
+    /// active drawing when it has a CRS, else that of another open drawing
+    /// with one (`others_only` skips the active drawing).
+    pub(in crate::app) fn geo_reference_hint(&self, i: usize, others_only: bool) -> Option<(f64, f64)> {
         std::iter::once(i)
+            .filter(|_| !others_only)
             .chain((0..self.tabs.len()).filter(|&k| k != i))
             .find_map(|k| {
-                let p = self.geo_project(k);
-                if let Some(r) = p.reference {
-                    return Some(r);
-                }
-                // A drawing whose CRS comes from GEODATA has no stored
-                // reference: compute it.
-                let (def, _) = self.drawing_crs(k);
-                let def = def?;
-                let mut p = p;
+                let def = self.drawing_crs(k).0?;
+                // Computed now: the stored reference may predate the content.
+                let mut p = self.geo_project(k);
                 p.native_crs = Some(def.id.clone());
                 self.refresh_geo_reference(k, &mut p);
                 p.reference
@@ -180,9 +176,7 @@ impl OpenCADStudio {
             return Vec::new();
         };
         let pts = extents_sample(((a.x as f64, a.y as f64), (b.x as f64, b.y as f64)));
-        let reference = (0..self.tabs.len())
-            .filter(|&k| k != i)
-            .find_map(|k| self.geo_project(k).reference);
+        let reference = self.geo_reference_hint(i, true);
         regional::suggest(&pts, reference, MAX_SUGGESTIONS)
             .into_iter()
             .map(|s| {
