@@ -4,7 +4,9 @@
 //! Resolution order:
 //! 1. an `AUTHORITY["EPSG", n]` / `ID["EPSG", n]` on the top node;
 //! 2. a well-known name (`WGS_1984_UTM_Zone_14N`, `ETRS89 / UTM zone 30N`,
-//!    `GCS_WGS_1984`, `WGS_1984_Web_Mercator_Auxiliary_Sphere` …);
+//!    `GCS_WGS_1984`, `WGS_1984_Web_Mercator_Auxiliary_Sphere` …), then any
+//!    name of the full EPSG catalogue in EPSG or ESRI spelling
+//!    (`NAD_1983_UTM_Zone_14N`, `MAGNA-SIRGAS / Colombia Bogota zone`);
 //! 3. a PROJ definition built from the projection, its parameters, the
 //!    spheroid and the linear unit (Transverse Mercator, Lambert Conformal
 //!    Conic 1SP/2SP, Mercator, geographic). Datum shifts are not modelled:
@@ -256,7 +258,10 @@ pub fn read(wkt: &str) -> SourceCrs {
         return SourceCrs::default();
     };
     let name = root.name().map(str::to_string);
-    let epsg = authority(&root).or_else(|| name.as_deref().and_then(code_from_name));
+    let epsg = authority(&root)
+        .or_else(|| name.as_deref().and_then(code_from_name))
+        // Any other name of the EPSG registry, in EPSG or ESRI spelling.
+        .or_else(|| name.as_deref().and_then(crate::crs::regional::code_by_name));
     SourceCrs {
         epsg,
         proj: if epsg.is_some() { None } else { proj_from(&root) },
@@ -282,6 +287,9 @@ mod tests {
         // WKT 2 with ID and bare enum words.
         assert_eq!(read(r#"PROJCRS["Some name",BASEGEOGCRS["WGS 84"],CS[Cartesian,2],AXIS["(E)",east],ID["EPSG",32615]]"#).epsg, Some(32615));
         assert!(read("garbage").is_unknown());
+        // Names of the full EPSG catalogue, ESRI spelling.
+        assert_eq!(read(r#"PROJCS["NAD_1983_UTM_Zone_14N",GEOGCS["x"]]"#).epsg, Some(26914));
+        assert_eq!(read(r#"PROJCS["ETRS_1989_UTM_Zone_31N",GEOGCS["x"]]"#).epsg, Some(25831));
     }
 
     #[test]

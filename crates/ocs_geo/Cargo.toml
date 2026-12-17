@@ -12,9 +12,8 @@ publish = false
 
 [dependencies]
 # Pure-Rust PROJ.4 port (MIT OR Apache-2.0). Default features are empty; the
-# EPSG catalogue comes from our own embedded JSON (src/crs/catalog.json) rather
-# than the multi-thousand-entry `crs-definitions` feature, to keep the web
-# bundle small.
+# curated catalogue is our own embedded JSON (src/crs/catalog.json) and the
+# full EPSG set comes from `crs-definitions` + src/crs/regional_catalog.json.gz.
 proj4rs = { version = "0.3", default-features = false }
 serde = { version = "1", features = ["derive"] }
 # Delaunay triangulation of TIN surfaces (MIT OR Apache-2.0, pure Rust,
@@ -22,6 +21,11 @@ serde = { version = "1", features = ["derive"] }
 # nothing new enters Cargo.lock.
 spade = "=2.15.1"
 serde_json = "1"
+# Full EPSG catalogue by region / country (crs/regional_catalog.json.gz).
+# Both crates are already in the application's dependency tree (the main
+# crate and ocs_model use them), so nothing new enters Cargo.lock.
+crs-definitions = "0.6"
+flate2 = "1"
 
 [dev-dependencies]
 # Live connection tests only (tests/live_esri.rs, #[ignore]d). Same version
