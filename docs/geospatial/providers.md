@@ -286,8 +286,9 @@ Añadir un servicio **no toca el núcleo CAD ni el motor de mapas**:
   gruesa se descartan (una rejilla tiene un solo origen); no se leen
   `TileMatrixSetLimits`, así que puede pedirse alguna tesela vacía en los
   bordes. Las dimensiones (p. ej. `Time`) usan su valor por defecto.
-- WMS y WMTS se han probado con documentos de ejemplo, no contra servidores
-  reales desde este equipo.
+- WMS y WMTS se probaron a mano contra servidores reales (IGN de España y de
+  Francia, Viena, NASA GIBS, USGS, terrestris); las pruebas automáticas usan
+  documentos de ejemplo.
 - Tokens de ArcGIS: sin implementar.
 - Web: la descarga usa `fetch`; ESRI y CARTO permiten CORS, pero los
   servicios personalizados podrían no hacerlo. La compilación wasm32 no se ha

@@ -66,9 +66,24 @@ impl OwsUrl {
     }
 }
 
-/// `base` with `params` added to whatever query it already has.
+/// `base` with `params` added to whatever query it already has. A parameter
+/// of `base` that `params` also sets is replaced, not repeated (names are
+/// case-insensitive): some services state `…?SERVICE=WMS&` as their address.
 pub(super) fn with_params(base: &str, params: &[(String, String)]) -> String {
-    let mut url = base.trim().to_string();
+    let base = base.trim();
+    let mut url = match base.split_once('?') {
+        Some((address, query)) => {
+            let kept: Vec<&str> = query
+                .split('&')
+                .filter(|p| {
+                    let name = p.split('=').next().unwrap_or(p);
+                    !p.is_empty() && !params.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
+                })
+                .collect();
+            format!("{address}?{}", kept.join("&"))
+        }
+        None => base.to_string(),
+    };
     for (k, v) in params {
         if url.ends_with('?') || url.ends_with('&') {
         } else if url.contains('?') {
@@ -303,6 +318,28 @@ mod tests {
                 &[p("BBOX", "1,2,3,4"), p("CRS", "EPSG:3857")]
             ),
             "https://h/wms?map=m&BBOX=1,2,3,4&CRS=EPSG:3857"
+        );
+    }
+
+    #[test]
+    fn parameters_of_the_service_address_are_not_repeated() {
+        let p = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let ours = [p("SERVICE", "WMS"), p("REQUEST", "GetMap")];
+        for base in [
+            "https://h/wms?SERVICE=WMS&",
+            "https://h/wms?service=WMS",
+            "https://h/wms?request=GetCapabilities&service=wms",
+        ] {
+            assert_eq!(
+                with_params(base, &ours),
+                "https://h/wms?SERVICE=WMS&REQUEST=GetMap",
+                "{base}"
+            );
+        }
+        // Anything else in the address stays as the service wrote it.
+        assert_eq!(
+            with_params("https://h/wms?map=%2Fa.map&SERVICE=WMS&", &ours),
+            "https://h/wms?map=%2Fa.map&SERVICE=WMS&REQUEST=GetMap"
         );
     }
 
